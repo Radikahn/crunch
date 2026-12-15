@@ -9,7 +9,7 @@ export function UsageKpis({ usage, net, loading, extra }: { usage?: Usage; net?:
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <KpiCard label="Net savings" value={net ? usd(net.net_usd) : ''} emphasis loading={loading}
-        detail={net ? `${usd(net.gross_usd)} gross before Claude and infra costs` : undefined} />
+        detail={net ? `${usd(net.avoided_usd)} avoided − ${usd(net.overhead_usd)} Claude overhead` : undefined} />
       <KpiCard label="Tokens processed" value={u ? compactNumber(u.total_tokens) : ''} loading={loading}
         detail={u ? `${compactNumber(u.prompt_tokens)} in · ${compactNumber(u.completion_tokens)} out` : undefined} />
       <KpiCard label="Cache hit rate" value={u ? percent(u.cached_tokens, u.prompt_tokens) : ''} loading={loading}
@@ -47,22 +47,34 @@ function Line({ label, detail, value, sign, total }: { label: string; detail?: s
   )
 }
 
-/** How gross "same tokens on Claude" becomes net savings, step by step. */
+/** How Claude work avoided becomes net savings, step by step. */
 export function SavingsBreakdown({ net }: { net: NetReport }) {
   const o = net.orchestrator
   const settled = net.jobs_settled
   const known = settled - net.outcomes.unknown
+  const calibrated = net.method === 'calibrated'
   return (
     <div className="flex flex-col">
-      <Line label="Local tokens at Claude prices" detail="Cache hits priced as Claude cache reads" value={net.gross_usd} />
-      <Line label="Failed, cancelled, redone or abandoned jobs" detail="Their tokens bought nothing" value={net.wasted_usd} sign="−" />
+      {calibrated ? (
+        <Line
+          label="Claude work avoided"
+          detail={`Accepted changes (${compactNumber(net.lines_accepted)} lines) at what Claude alone spends: ${usd(net.avoided_base_usd)} + ${usd(net.avoided_usd_per_line)}/line, from crunch benchmark`}
+          value={net.avoided_usd}
+        />
+      ) : (
+        <>
+          <Line label="Local tokens at Claude prices" detail="Not calibrated yet: run crunch benchmark and set CRUNCH_AVOIDED_*" value={net.gross_usd} />
+          <Line label="Failed, cancelled, redone or abandoned jobs" detail="Their tokens bought nothing" value={net.wasted_usd} sign="−" />
+          <Line label="Counterfactual factor" detail="Legacy estimate" value={net.counterfactual_factor} sign="×" />
+          <Line label="Claude work avoided (estimate)" value={net.avoided_usd} />
+        </>
+      )}
       <Line
-        label="Counterfactual factor"
-        detail={net.counterfactual_factor === 1 ? 'Not measured yet: assumes Claude would use the same tokens. Run crunch benchmark.' : 'Claude-alone cost per local token, from the benchmark'}
-        value={net.counterfactual_factor}
-        sign="×"
+        label="Claude overhead"
+        detail={`Mechanics ${usd(net.mechanics_usd)} · rework ${usd(net.rework_usd)}${net.unsplit_usd ? ` · not split by older bridges ${usd(net.unsplit_usd)}` : ''}`}
+        value={net.overhead_usd}
+        sign="−"
       />
-      <Line label="Claude work avoided" value={net.avoided_usd} />
       <Line
         label="GPU server"
         detail={net.infra_monthly_usd ? `${usd(net.infra_monthly_usd)}/month${net.infra_share < 1 ? `, ${percent(net.infra_share, 1)} share by model time` : ''}` : 'Not configured (CRUNCH_INFRA_MONTHLY_USD)'}
@@ -71,7 +83,7 @@ export function SavingsBreakdown({ net }: { net: NetReport }) {
       />
       <Line label="Net savings" value={net.net_usd} total />
       <div className="mt-2 text-xs text-subdued">
-        Claude orchestration, for reference (not subtracted): {usd(net.orchestrator_usd)} over {compactNumber(o.turns)} turns on {o.jobs} of {settled} jobs
+        Claude's spec and review, part of the process (not subtracted): {usd(net.process_usd)}. All Claude tokens on jobs: {usd(o.cost_usd)} over {compactNumber(o.turns)} turns on {o.jobs} of {settled} jobs
       </div>
       <div className="mt-3 flex flex-wrap gap-2 text-xs text-subdued">
         <Badge tone="success">{net.outcomes.accepted} accepted</Badge>
@@ -80,7 +92,8 @@ export function SavingsBreakdown({ net }: { net: NetReport }) {
         <Badge>{net.outcomes.unknown} not recorded</Badge>
         <span className="self-center">
           {known ? `${percent(net.outcomes.accepted, known)} acceptance · ` : ''}
-          {settled ? `${(net.revisions / settled).toFixed(1)} revisions per job` : ''}
+          {settled ? `${(net.revisions / settled).toFixed(1)} revisions per job · ` : ''}
+          {net.auto_approved ? `${net.auto_approved} plans auto-approved` : ''}
         </span>
       </div>
     </div>

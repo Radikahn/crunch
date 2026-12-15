@@ -48,3 +48,83 @@ def test_summary_uses_only_tasks_both_arms_passed():
     assert s["direct_savings_usd"] == 7.0 and s["direct_savings_pct"] == 0.7
     assert s["counterfactual_factor"] == 0.5 and s["orchestrator_share"] == 0.3
     assert s["arms"]["crunch"]["pass_rate"] == 0.5 and s["arms"]["claude"]["claude_cost_usd"] == 18.0
+
+
+def test_fit_avoided_recovers_a_line_and_stays_non_negative():
+    from crunch_bridge.benchmark import fit_avoided
+
+    fit = fit_avoided([(100, 1.5), (200, 2.5), (400, 4.5)])
+    assert fit["base_usd"] == 0.5 and fit["usd_per_line"] == 0.01 and fit["r2"] == 1.0
+    neg = fit_avoided([(100, 3.0), (200, 2.0), (300, 1.0)])  # cost falling with size: no negative slope
+    assert neg["usd_per_line"] >= 0 and neg["base_usd"] >= 0
+    assert fit_avoided([]) is None
+
+
+def test_comparison_splits_planning_overhead_and_review():
+    parts = {"mechanics": 0.5, "review": 1.0, "rework": 0.25, "other": 0.25}
+    runs = [
+        Run("t1", "claude", True, 10.0, {}, planning_usd=2.0, post_usd=8.0, lines_changed=200),
+        Run("t1", "crunch2", True, 5.0, {}, planning_usd=3.0, post_usd=2.0, parts=parts, delegating=True,
+            lines_changed=180),
+    ]
+    c = summarize(runs)["comparisons"]["crunch2"]
+    assert c["direct_savings_usd"] == 5.0 and c["claude_alone_implementation_usd"] == 8.0
+    assert c["overhead_usd"] == 1.0 and c["review_usd"] == 1.0 and c["net_savings_usd"] == 7.0
+    assert c["planning_delta_usd"] == 1.0
+
+
+def test_projection_charges_main_session_turns_for_a_bigger_context():
+    # Claude alone: 5 post-planning turns in the main session. crunch2: 2 main turns (hand-off, read the report),
+    # the rest in a subagent. At 200k extra context, each main turn costs 200k * $0.5/M = $0.10 more.
+    runs = [
+        Run("t1", "claude", True, 1.0, {}, planning_usd=0.5, post_usd=0.5, lines_changed=100,
+            main_turns={"post": 5}),
+        Run("t1", "crunch2", True, 1.0, {}, planning_usd=0.5, post_usd=0.5, delegating=True, lines_changed=120,
+            parts={"mechanics": 0.3, "review": 0.1, "rework": 0.0, "other": 0.1},
+            main_turns={"post": 2, "mechanics": 1, "review": 1, "rework": 0, "other": 0}),
+    ]
+    c = summarize(runs, context_tokens=200_000)["comparisons"]["crunch2"]
+    assert c["net_savings_usd"] == 0.1  # 0.5 - 0.4 at benchmark size
+    p = c["projected"]
+    assert p["claude_alone_implementation_usd"] == 1.0 and p["arm_post_planning_usd"] == 0.7
+    assert p["overhead_usd"] == 0.5 and p["net_savings_usd"] == 0.5 and p["direct_post_planning_savings_usd"] == 0.3
+
+
+def test_analyze_splits_at_the_hand_off_and_finds_parts(tmp_path):
+    from crunch_bridge.benchmark import analyze
+
+    def turn(mid, ts, out, content=None, sidechain=False):
+        usage = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                 "output_tokens": out}
+        return {"type": "assistant", "timestamp": ts, "isSidechain": sidechain,
+                "message": {"id": mid, "usage": usage, "content": content or []}}
+
+    def call(name, tid, inp):
+        return [{"type": "tool_use", "id": tid, "name": name, "input": inp}]
+
+    def res(tid, text):
+        return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
+                                                          "content": [{"type": "text", "text": text}]}]}}
+
+    write(tmp_path / "p" / "S.jsonl", [
+        turn("a", "2026-01-01T00:00:01Z", 40000),                                        # planning: $1
+        turn("b", "2026-01-01T00:00:02Z", 4000, call("Agent", "x", {"prompt": "spec"})),  # hand-off
+        res("x", "job J1: accepted"),
+        turn("c", "2026-01-01T00:00:09Z", 4000),                                         # reads the report
+    ])
+    write(tmp_path / "p" / "S" / "subagents" / "d.jsonl", [
+        turn("d1", "2026-01-01T00:00:03Z", 4000, call("mcp__crunch__crunch_delegate", "t1", {}), True),
+        res("t1", "job J1: planning"),
+        turn("d2", "2026-01-01T00:00:04Z", 4000, call("mcp__crunch__crunch_wait", "t2", {"job_id": "J1"}), True),
+        res("t2", "job J1: done"),
+        turn("d3", "2026-01-01T00:00:05Z", 4000, call("Read", "t3", {"file_path": "x"}), True),
+        res("t3", "..."),
+        turn("d4", "2026-01-01T00:00:06Z", 4000, call("mcp__crunch__crunch_finish", "t4", {"job_id": "J1"}), True),
+        res("t4", "job J1: recorded as accepted"),
+    ])
+    files = session_files("S", tmp_path)
+    out = analyze(files, True, Prices())
+    assert out["planning_usd"] == 1.0 and out["post_usd"] == 0.6
+    assert out["parts"] == {"mechanics": 0.3, "review": 0.2, "rework": 0.0, "spec": 0.1, "other": 0.0}
+    alone = analyze(files, False, Prices())  # no edits at all: everything is planning
+    assert alone["post_usd"] == 0.0

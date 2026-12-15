@@ -90,3 +90,32 @@ def test_apply_patch_saves_utf8_bytes_verbatim(tmp_path):
     patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 'héllo ✓'\n"
     assert worktree.apply_patch(root, patch, tmp_path / "s.patch").ok
     assert (tmp_path / "s.patch").read_bytes() == patch.encode()
+
+
+def test_task_worktree_lifecycle(tmp_path, monkeypatch):
+    for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                 "GIT_COMMITTER_EMAIL": "t@t"}.items():
+        monkeypatch.setenv(k, v)
+    project = make_repo(tmp_path)
+    wt = worktree.create_task_worktree(project, "add-thing")
+    assert wt == (project / ".crunch" / "add-thing").resolve()
+    assert ".crunch/" in (project / ".git" / "info" / "exclude").read_text()
+    assert worktree.create_task_worktree(project, "add-thing") == wt  # reused, not recreated
+    base = worktree.head(wt)
+    (wt / "a.py").write_text("x = 1\nx = 2\n")
+    (wt / "new.py").write_text("a\nb\nc")
+    stats = worktree.diff_stats(wt, base)
+    assert (stats.files, stats.added, stats.deleted) == (2, 4, 0)
+    assert not worktree.remove_task_worktree(wt)  # dirty: kept
+    sha = worktree.commit_all(wt, "add thing")
+    assert sha and worktree.commit_all(wt, "again") is None
+    assert worktree.diff_stats(wt, base).added == 4  # committed work still counts against the base
+    assert worktree.remove_task_worktree(wt) and not wt.exists()
+    branches = subprocess.run(["git", "branch"], cwd=project, capture_output=True, text=True).stdout
+    assert "crunch/add-thing" in branches
+    try:
+        worktree.create_task_worktree(project, "../escape")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("slug with a path must be refused")

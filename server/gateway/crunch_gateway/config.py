@@ -14,6 +14,9 @@ class Settings:
     keys_file: Path = field(default_factory=lambda: Path(_env("CRUNCH_KEYS_FILE", "keys.yaml")))
     prompts_dir: Path = field(default_factory=lambda: Path(_env("CRUNCH_PROMPTS_DIR", "../../prompts")))
     cache_salt_secret: str = field(default_factory=lambda: _env("CRUNCH_CACHE_SALT_SECRET", ""))
+    # Names this gateway's sandboxes, runtime volumes and orphan cleanup, so a second gateway (e.g. an evaluation
+    # one) on the same Docker host never touches another's containers. Empty = the default instance.
+    instance: str = field(default_factory=lambda: _env("CRUNCH_INSTANCE", ""))
 
     sandbox_image: str = field(default_factory=lambda: _env("CRUNCH_SANDBOX_IMAGE", "crunch-sandbox:latest"))
     sandbox_network: str = field(default_factory=lambda: _env("CRUNCH_SANDBOX_NETWORK", "crunch-sandbox"))
@@ -38,6 +41,9 @@ class Settings:
     max_plan_steps: int = field(default_factory=lambda: int(_env("CRUNCH_MAX_PLAN_STEPS", "40")))
     max_code_steps: int = field(default_factory=lambda: int(_env("CRUNCH_MAX_CODE_STEPS", "150")))
     tool_output_chars: int = field(default_factory=lambda: int(_env("CRUNCH_TOOL_OUTPUT_CHARS", "24000")))
+    # The planner's acceptance checks, run by the gateway when the model calls `finish`.
+    check_timeout_seconds: int = field(default_factory=lambda: int(_env("CRUNCH_CHECK_TIMEOUT_SECONDS", "900")))
+    check_output_chars: int = field(default_factory=lambda: int(_env("CRUNCH_CHECK_OUTPUT_CHARS", "3000")))
 
     # Metrics and tracing
     metrics_db: Path = field(default_factory=lambda: Path(_env("CRUNCH_METRICS_DB", "metrics.db")))
@@ -49,7 +55,12 @@ class Settings:
     # Claude prompt-cache write price; prices the orchestrator's (Claude's) own cache writes.
     price_cache_write_per_mtok: float = field(
         default_factory=lambda: float(_env("CRUNCH_PRICE_CACHE_WRITE_PER_MTOK", "6.25")))
-    # Claude-alone cost / local tokens priced at Claude rates, from scripts/benchmark.py. 1.0 = "same tokens".
+    # What Claude alone would spend implementing an accepted change: base + per_line * changed lines, fitted by
+    # `crunch benchmark` (docs/observability.md#net-savings). Both 0 = not calibrated; the report then falls back
+    # to the legacy estimate (local tokens at Claude prices * counterfactual factor) and says so.
+    avoided_base_usd: float = field(default_factory=lambda: float(_env("CRUNCH_AVOIDED_BASE_USD", "0")))
+    avoided_usd_per_line: float = field(default_factory=lambda: float(_env("CRUNCH_AVOIDED_USD_PER_LINE", "0")))
+    # Legacy: Claude-alone cost / local tokens priced at Claude rates. Only used while uncalibrated.
     counterfactual_factor: float = field(default_factory=lambda: float(_env("CRUNCH_COUNTERFACTUAL_FACTOR", "1.0")))
     # Monthly cost of the GPU server (amortised hardware + power + hosting), USD.
     infra_monthly_usd: float = field(default_factory=lambda: float(_env("CRUNCH_INFRA_MONTHLY_USD", "0")))
@@ -58,5 +69,6 @@ class Settings:
     def prices(self) -> "Prices":
         from .usage import Prices
         return Prices(self.price_in_per_mtok, self.price_out_per_mtok, self.price_cache_read_per_mtok,
-                      self.price_cache_write_per_mtok, self.counterfactual_factor, self.infra_monthly_usd)
+                      self.price_cache_write_per_mtok, self.counterfactual_factor, self.infra_monthly_usd,
+                      self.avoided_base_usd, self.avoided_usd_per_line)
     trace_output_chars: int = field(default_factory=lambda: int(_env("CRUNCH_TRACE_OUTPUT_CHARS", "4000")))

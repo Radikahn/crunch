@@ -78,6 +78,18 @@ class Job:
     next_seq: int = 0
     # Set (and replaced) on every trace entry, so live streams wake up. `changed` stays state-only for /wait.
     activity: asyncio.Event = field(default_factory=asyncio.Event)
+    # The planner's acceptance contract (all optional; empty = the original, unchecked flow).
+    checks: list[str] = field(default_factory=list)      # shell commands that must pass before `finish` is accepted
+    scope: list[str] = field(default_factory=list)       # globs of the files the job is expected to change
+    test_cases: str = ""                                 # tests-first: the model writes these tests, planner reviews
+    auto_approve: bool = False                           # approve plans without the planner when nothing needs it
+    max_check_rounds: int = 3                            # failed-check rounds sent back to the model before giving up
+    auto_approved: bool = False
+    approve_next: bool = False   # the planner approved with test corrections: approve the plan once they're applied
+    check_bounces: int = 0
+    check_runs: int = 0
+    verification: dict[str, Any] | None = None
+    protected: dict[str, bytes] = field(default_factory=dict)  # approved test files, restored before every check
     # Called after every state change (the app uses it to keep the usage ledger's job row current).
     on_state: Callable[["Job"], None] | None = None
     traced_state: str | None = None
@@ -105,6 +117,8 @@ class Job:
             "state": self.state.value,
             "plan": self.plan,
             "result": self.result,
+            "verification": self.verification,
+            "auto_approved": self.auto_approved,
             "error": self.error,
             "recent_events": self.events[-15:],
             "steps": len(self.events),
@@ -138,6 +152,8 @@ class Job:
             "task": self.task,
             "plan": self.plan,
             "result": self.result,
+            "verification": self.verification,
+            "auto_approved": self.auto_approved,
             "error": self.error,
             "created": self.created,
             "updated": self.updated,

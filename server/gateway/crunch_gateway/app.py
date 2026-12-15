@@ -16,7 +16,7 @@ from .config import Settings
 from .llm import LLMClient
 from .sandbox import SandboxError
 from .store import ACTIVE_STATES, TERMINAL_STATES, SETTLED_STATES, Job, JobState, NotFound, Session, Store, new_id
-from .usage import OUTCOMES, Ledger, Prices, Usage
+from .usage import OUTCOMES, PARTS, Ledger, Prices, Usage
 
 log = logging.getLogger("crunch")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -178,6 +178,12 @@ class NewJob(BaseModel):
     session_id: str
     task: str = Field(min_length=1)
     require_plan: bool = True
+    # Optional contract, enforced by the gateway (see agent.py). Defaults keep the original flow.
+    checks: list[str] = Field(default_factory=list, max_length=20)
+    scope: list[str] = Field(default_factory=list, max_length=200)
+    test_cases: str = ""
+    auto_approve: bool = False
+    max_check_rounds: int = Field(default=3, ge=0, le=10)
 
 
 class Respond(BaseModel):
@@ -202,9 +208,12 @@ async def create_job(body: NewJob, request: Request, user: str = Depends(current
         raise HTTPException(429, f"you already have {len(open_jobs)} open jobs")
     if any(j.session_id == sess.id for j in open_jobs):
         raise HTTPException(409, "this session already has an open job; use one worktree/session per parallel task")
-    job = Job(id=new_id(), owner=user, session_id=sess.id, task=body.task, require_plan=body.require_plan)
+    job = Job(id=new_id(), owner=user, session_id=sess.id, task=body.task, require_plan=body.require_plan,
+              checks=[c for c in body.checks if c.strip()], scope=[g for g in body.scope if g.strip()],
+              test_cases=body.test_cases.strip(), auto_approve=body.auto_approve,
+              max_check_rounds=body.max_check_rounds)
     job.label = sess.label
-    job.state = JobState.PLANNING if body.require_plan else JobState.CODING
+    job.state = JobState.PLANNING if body.require_plan or job.test_cases else JobState.CODING
     _track(job, s.ledger)
     s.store.add_job(job)
     _run(job, s.agent.start(job, sess))
@@ -239,7 +248,12 @@ async def respond(job_id: str, body: Respond, request: Request, user: str = Depe
     if job.state != JobState.AWAITING_APPROVAL:
         raise HTTPException(409, f"job is {job.state.value}, not awaiting approval")
     sess = s.store.session(user, job.session_id)
-    if body.approve:
+    if body.approve and body.message and job.test_cases and (job.plan or {}).get("test_files"):
+        # Notes on the tests must land before they are locked, not after.
+        job.add("planner", action="approve", text=body.message)
+        job.set_state(JobState.PLANNING)
+        _run(job, s.agent.approve_with_fixes(job, sess, body.message))
+    elif body.approve:
         job.approved = True
         job.add("planner", action="approve", text=body.message)
         job.set_state(JobState.CODING)
@@ -278,8 +292,7 @@ async def cancel(job_id: str, request: Request, user: str = Depends(current_user
     return job.public()
 
 
-class OrchestratorUsage(BaseModel):
-    """Claude's own usage on this job, in Anthropic's shape, as cumulative totals for the job's window."""
+class TokenCounts(BaseModel):
     input_tokens: int = Field(ge=0)
     cache_write_tokens: int = Field(ge=0)
     cache_read_tokens: int = Field(ge=0)
@@ -287,8 +300,21 @@ class OrchestratorUsage(BaseModel):
     turns: int = Field(ge=0)
 
 
+class OrchestratorUsage(TokenCounts):
+    """Claude's own usage on this job, in Anthropic's shape, as cumulative totals for the job's window.
+
+    `parts` splits it by what the turns did (bridges that predate it send totals only):
+    mechanics (crunch calls, polling, git housekeeping), review (the planner's first look at the tests or the
+    result), rework (revision rounds and code Claude wrote itself after delegating)."""
+    parts: dict[str, TokenCounts] | None = None
+
+
 class Outcome(BaseModel):
     outcome: str
+    # The accepted change as the engineer kept it (worktree vs the commit the job started from).
+    files_changed: int | None = Field(default=None, ge=0)
+    lines_added: int | None = Field(default=None, ge=0)
+    lines_deleted: int | None = Field(default=None, ge=0)
 
 
 def _ledger_job(request: Request, user: str, job_id: str) -> Ledger:
@@ -302,9 +328,13 @@ def _ledger_job(request: Request, user: str, job_id: str) -> Ledger:
 @app.put("/v1/jobs/{job_id}/orchestrator-usage")
 async def put_orchestrator_usage(job_id: str, body: OrchestratorUsage, request: Request,
                                  user: str = Depends(current_user)):
-    _ledger_job(request, user, job_id).set_orchestrator(
-        user, job_id, body.input_tokens, body.cache_write_tokens, body.cache_read_tokens, body.output_tokens,
-        body.turns)
+    if body.parts and not set(body.parts) <= set(PARTS):
+        raise HTTPException(400, f"parts must be among {', '.join(PARTS)}")
+    ledger = _ledger_job(request, user, job_id)
+    ledger.set_orchestrator(user, job_id, body.input_tokens, body.cache_write_tokens, body.cache_read_tokens,
+                            body.output_tokens, body.turns)
+    if body.parts is not None:
+        ledger.set_orchestrator_parts(job_id, {k: v.model_dump() for k, v in body.parts.items()})
     return {"ok": True}
 
 
@@ -312,7 +342,8 @@ async def put_orchestrator_usage(job_id: str, body: OrchestratorUsage, request: 
 async def put_outcome(job_id: str, body: Outcome, request: Request, user: str = Depends(current_user)):
     if body.outcome not in OUTCOMES:
         raise HTTPException(400, f"outcome must be one of {', '.join(OUTCOMES)}")
-    _ledger_job(request, user, job_id).set_outcome(job_id, body.outcome)
+    _ledger_job(request, user, job_id).set_outcome(job_id, body.outcome, files_changed=body.files_changed,
+                                                   lines_added=body.lines_added, lines_deleted=body.lines_deleted)
     return {"ok": True}
 
 

@@ -121,8 +121,9 @@ def render_entry(e: dict, results: dict[str, dict] | None = None, expanded: bool
     if kind == "state":
         return Rule(Text.assemble(state_text(str(e.get("state"))), (f" · {ts}", "dim")), style="dim")
     if kind == "planner":
-        head = Text.assemble(("Claude ", "bold cyan"), (PLANNER.get(str(e.get("action")), str(e.get("action"))), "cyan"),
-                             (f"  {ts}", "dim"))
+        who, what = ("Gateway ", "approved the plan (no questions, in scope)") if e.get("auto") else (
+            "Claude ", PLANNER.get(str(e.get("action")), str(e.get("action"))))
+        head = Text.assemble((who, "bold cyan"), (what, "cyan"), (f"  {ts}", "dim"))
         return Group(head, Text("  " + str(e.get("text", ""))) if e.get("text") else Text())
     if kind == "assistant":
         u = e.get("usage") or {}
@@ -145,6 +146,16 @@ def render_entry(e: dict, results: dict[str, dict] | None = None, expanded: bool
         return Panel(result_view(e.get("result") or {}), title="Finished", title_align="left", border_style="green")
     if kind == "error":
         return Panel(Text(str(e.get("text", "")), style="red"), title="Failed", title_align="left", border_style="red")
+    if kind == "verification":
+        failed = [c for c in e.get("checks") or [] if c.get("exit_code")]
+        if e.get("passed"):
+            line = Text(f"  ✓ planner's checks passed (attempt {e.get('rounds')})", style="green")
+        else:
+            line = Text(f"  ✗ planner's checks failed (attempt {e.get('rounds')}): "
+                        + ", ".join(f"{c.get('command')} [exit {c.get('exit_code')}]" for c in failed), style="red")
+        notes = [f"restored approved tests: {', '.join(e['restored_tests'])}"] if e.get("restored_tests") else []
+        notes += [f"outside scope: {', '.join(e['out_of_scope'])}"] if e.get("out_of_scope") else []
+        return Group(line, *(Text(f"    {n}", style="dim") for n in notes))
     if kind == "nudge":
         return Text(f"  ⓘ nudged: {e.get('text', '')}", style="dim italic")
     if kind == "compaction":
@@ -188,7 +199,7 @@ def metrics_table(job: dict | None) -> RenderableType:
     tbl.add_column(justify="right")
     rows = [
         ("State", state_text(str(job.get("state")))),
-        ("Est. savings", Text(usd(t.get("est_savings_usd", 0)), style=f"bold {ACCENT}")),
+        ("At Claude prices", Text(usd(t.get("est_savings_usd", 0)), style=f"bold {ACCENT}")),
         ("Input", compact_number(prompt)),
         ("Cached", f"{compact_number(cached)} ({round(100 * cached / prompt) if prompt else 0}%)"),
         ("Output", compact_number(t.get("completion_tokens", 0))),
@@ -208,5 +219,5 @@ def metrics_table(job: dict | None) -> RenderableType:
     phases.add_row("input", compact_number(plan.get("prompt_tokens", 0)), compact_number(code.get("prompt_tokens", 0)))
     phases.add_row("output", compact_number(plan.get("completion_tokens", 0)), compact_number(code.get("completion_tokens", 0)))
     phases.add_row("calls", str(plan.get("llm_calls", 0)), str(code.get("llm_calls", 0)))
-    phases.add_row("savings", usd(plan.get("est_savings_usd", 0)), usd(code.get("est_savings_usd", 0)))
+    phases.add_row("@ Claude", usd(plan.get("est_savings_usd", 0)), usd(code.get("est_savings_usd", 0)))
     return Group(tbl, Text(""), Text("By phase", style="bold"), phases)

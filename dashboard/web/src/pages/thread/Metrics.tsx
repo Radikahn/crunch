@@ -25,7 +25,7 @@ export function TokensCard({ usage, entries }: { usage: Usage; entries: TraceEnt
   return (
     <Card title="Tokens">
       <div className="mb-3">
-        <div className="text-[13px] text-subdued">Estimated savings</div>
+        <div className="text-[13px] text-subdued">Local work at Claude prices</div>
         <div className="tabular text-2xl font-semibold tracking-[-0.02em] text-accent-strong">{usd(usage.est_savings_usd)}</div>
       </div>
       <div className="divide-y divide-border">
@@ -55,7 +55,7 @@ export function PhaseCard({ job }: { job: JobSummary }) {
     ['Output', (u) => compactNumber(u.completion_tokens)],
     ['Model calls', (u) => String(u.llm_calls)],
     ['Tool calls', (u) => String(u.tool_calls)],
-    ['Savings', (u) => usd(u.est_savings_usd)],
+    ['At Claude prices', (u) => usd(u.est_savings_usd)],
   ]
   return (
     <Card title="By phase" flush>

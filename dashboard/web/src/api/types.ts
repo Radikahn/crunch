@@ -87,7 +87,7 @@ interface EntryBase {
 export type TraceEntry =
   | (EntryBase & { kind: 'task'; text: string })
   | (EntryBase & { kind: 'state'; state: JobState })
-  | (EntryBase & { kind: 'planner'; action: 'approve' | 'replan' | 'revise'; text: string })
+  | (EntryBase & { kind: 'planner'; action: 'approve' | 'replan' | 'revise'; text: string; auto?: boolean })
   | (EntryBase & {
       kind: 'assistant'
       text: string
@@ -109,12 +109,25 @@ export type TraceEntry =
   | (EntryBase & { kind: 'result'; result: Result })
   | (EntryBase & { kind: 'error'; text: string })
   | (EntryBase & { kind: 'compaction'; elided: number })
+  | (EntryBase & {
+      kind: 'verification'
+      passed: boolean
+      rounds: number
+      checks: { command: string; exit_code: number; output: string; seconds: number }[]
+      restored_tests: string[]
+      out_of_scope: string[]
+    })
 
 export type EntryOf<K extends TraceEntry['kind']> = Extract<TraceEntry, { kind: K }>
 
-/** Money after the counterfactual factor, failed work, Claude's own tokens and infra. See docs/observability.md. */
+/** Claude-alone work avoided, minus Claude's overhead (and infra in totals). See docs/observability.md. */
 export interface NetMoney {
   avoided_usd: number
+  overhead_usd: number
+  process_usd: number
+  mechanics_usd: number
+  rework_usd: number
+  unsplit_usd: number
   orchestrator_usd: number
   net_usd: number
 }
@@ -152,23 +165,37 @@ export interface LedgerJob extends Usage {
   revisions: number
   outcome: Outcome | null
   orchestrator: OrchestratorUsage | null
+  parts: Partial<Record<'mechanics' | 'review' | 'rework' | 'spec', number>> | null
+  files_changed: number | null
+  lines_added: number | null
+  lines_deleted: number | null
+  check_rounds: number
+  checks_passed: boolean | null
+  auto_approved: boolean
   avoided_usd: number
+  overhead_usd: number
+  process_usd: number
   net_usd: number
 }
 
-export interface NetReport {
+export interface NetReport extends NetMoney {
+  /** calibrated: avoided = base + per_line × lines of accepted changes. legacy: local tokens × factor. */
+  method: 'calibrated' | 'legacy'
+  avoided_base_usd: number
+  avoided_usd_per_line: number
+  counterfactual_factor: number
   gross_usd: number
   wasted_usd: number
-  counterfactual_factor: number
-  avoided_usd: number
   orchestrator: OrchestratorUsage
-  orchestrator_usd: number
   infra_monthly_usd: number
   infra_share: number
   infra_usd: number
-  net_usd: number
+  lines_accepted: number
+  accepted_without_stats: number
   outcomes: Record<Outcome | 'unknown', number>
   revisions: number
+  check_rounds: number
+  auto_approved: number
   jobs_settled: number
 }
 

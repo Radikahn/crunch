@@ -20,6 +20,7 @@ from docker.errors import NotFound
 from .config import Settings
 
 LABEL = "crunch.managed"
+INSTANCE_LABEL = "crunch.instance"
 WORKSPACE = "/workspace"
 CONTEXT_DIR = "/context"
 
@@ -87,10 +88,16 @@ class DockerSandboxes:
                 labels={LABEL: "true"},
             )
 
+    def _prefix(self) -> str:
+        return f"crunch-{self.settings.instance}-" if self.settings.instance else "crunch-"
+
     def remove_orphans(self) -> int:
-        """Sessions are in-memory; after a gateway restart any leftover containers are orphans."""
+        """Sessions are in-memory; after a gateway restart any leftover containers of this instance are orphans.
+        Containers of other gateway instances on the same host are left alone."""
         removed = 0
         for c in self.client.containers.list(all=True, filters={"label": f"{LABEL}=true"}):
+            if (c.labels or {}).get(INSTANCE_LABEL, "") != self.settings.instance:
+                continue
             c.remove(force=True)
             removed += 1
         return removed
@@ -100,10 +107,11 @@ class DockerSandboxes:
         container = self.client.containers.run(
             self.settings.sandbox_image,
             detach=True,
-            name=f"crunch-{user}-{session_id[:12]}",
+            name=f"{self._prefix()}{user}-{session_id[:12]}",
             hostname="sandbox",
-            labels={LABEL: "true", "crunch.user": user, "crunch.session": session_id},
-            volumes={f"crunch-rt-{user}": {"bind": "/opt/runtimes", "mode": "rw"}},
+            labels={LABEL: "true", INSTANCE_LABEL: self.settings.instance, "crunch.user": user,
+                    "crunch.session": session_id},
+            volumes={f"{self._prefix()}rt-{user}": {"bind": "/opt/runtimes", "mode": "rw"}},
             network=self.settings.sandbox_network,
             mem_limit=self.settings.sandbox_memory,
             nano_cpus=int(self.settings.sandbox_cpus * 1e9),
@@ -241,6 +249,13 @@ class DockerSandboxes:
 
     async def sync(self, container_id: str, archive: bytes) -> dict:
         return await asyncio.to_thread(self._sync, container_id, archive)
+
+    async def changed_files(self, container_id: str) -> list[str]:
+        """Paths changed in /workspace since the last sync (added, modified or deleted)."""
+        r = await self.exec(container_id, "git add -A 2>/dev/null && git diff --cached --name-only -z HEAD", 120)
+        if r.exit_code != 0:
+            raise SandboxError(f"diff failed: {r.output}")
+        return sorted(p for p in r.output.split("\0") if p.strip())
 
     async def patch(self, container_id: str) -> str:
         r = await self.exec(container_id, "git add -A 2>/dev/null && git diff --cached --binary HEAD 2>/dev/null", 120)

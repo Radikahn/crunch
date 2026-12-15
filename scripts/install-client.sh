@@ -38,6 +38,12 @@ if [ -z "$ANS" ] && [ -t 0 ]; then
 fi
 crunch worktree "${ANS:-on}" --all-repos
 
+# 7. Shell completions for the shell in $SHELL (bash, zsh or fish). `crunch upgrade` keeps them current.
+#    CRUNCH_COMPLETIONS=0 skips this.
+if [ "${CRUNCH_COMPLETIONS:-1}" != 0 ]; then
+  crunch completions --install || echo "Skipped shell completions; run \`crunch completions --install\` later."
+fi
+
 crunch doctor || true
 echo "Done. Restart Claude Code. crunch is off by default: run \`crunch enable\` in the root of each repo"
 echo "where you want it, or ask Claude to use crunch in a session."

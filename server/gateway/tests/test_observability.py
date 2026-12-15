@@ -139,7 +139,7 @@ def test_admin_sees_everyone_and_is_audited(env, caplog):
     with caplog.at_level("INFO", logger="crunch"):
         assert client.get(f"/v1/jobs/{b_jid}/trace", headers=H("alice")).status_code == 200
         f = client.get(f"/v1/threads/{b_sid}/file?path=out.txt", headers=H("alice")).json()
-    assert f == {"path": "out.txt", "content": SECRET_TASK.join(["# Task from the planner\n\n", ""])}
+    assert f == {"path": "out.txt", "content": SECRET_TASK.join(["# Task from the planner\n\n", "\n"])}
     assert any("admin alice viewed trace of job" in r.message and "of bob" in r.message for r in caplog.records)
     assert not any(SECRET_TASK in r.message for r in caplog.records)
     # Admins can read but not act.
@@ -260,7 +260,7 @@ def test_savings_prices_cache_hits_at_cache_read_rate():
     assert claude_cost(1_000_000, 1_000_000, 1_000_000, 1_000_000, Prices(5, 25, 0.5, 6.25)) == 36.75
 
 
-def test_net_savings_subtract_waste_and_infra_not_orchestrator(tmp_path):
+def test_legacy_net_savings_subtract_waste_infra_and_unsplit_orchestrator(tmp_path):
     ledger = Ledger(tmp_path / "m.db")
     now = time.time()
     p = Prices(5, 25, 0.5, 6.25, counterfactual_factor=0.5, infra_monthly_usd=304.375)  # 10 USD/day
@@ -273,19 +273,61 @@ def test_net_savings_subtract_waste_and_infra_not_orchestrator(tmp_path):
     ledger.set_orchestrator("a", "ok", 0, 0, 2_000_000, 0, 5, ts=now)  # replaces, not adds: 1 USD
     r = ledger.report(1, None, p, now=now)
     n = r["net"]
+    assert n["method"] == "legacy"
     assert n["gross_usd"] == 15.0 and n["wasted_usd"] == 10.0  # redone + failed-without-outcome
     assert n["avoided_usd"] == 2.5 and n["orchestrator_usd"] == 1.0 and n["infra_usd"] == 10.0
-    assert n["net_usd"] == -7.5  # orchestration is reported, not subtracted
+    # A bridge that doesn't split Claude's tokens into parts: all of it counts as overhead.
+    assert n["overhead_usd"] == 1.0 and n["unsplit_usd"] == 1.0 and n["process_usd"] == 0
+    assert n["net_usd"] == -8.5
     assert n["outcomes"] == {"accepted": 0, "redone": 1, "abandoned": 0, "unknown": 2} and n["revisions"] == 1
     assert n["orchestrator"]["turns"] == 5 and n["orchestrator"]["jobs"] == 1
     jobs = {j["job_id"]: j for j in r["recent_jobs"]}
-    assert jobs["ok"]["avoided_usd"] == 2.5 and jobs["ok"]["net_usd"] == 2.5 and jobs["ok"]["revisions"] == 1
+    assert jobs["ok"]["avoided_usd"] == 2.5 and jobs["ok"]["net_usd"] == 1.5 and jobs["ok"]["revisions"] == 1
     assert jobs["redo"]["avoided_usd"] == 0 and jobs["dead"]["orchestrator"] is None
-    assert r["by_day"][-1]["net_usd"] == -7.5
+    assert r["by_day"][-1]["net_usd"] == -8.5
     # One user's report carries their share of infra, by model time.
     assert ledger.report(1, "b", p, now=now)["net"]["infra_usd"] == pytest.approx(10 / 3, abs=1e-3)
     with pytest.raises(ValueError):
         ledger.set_outcome("ok", "great")
+
+
+def test_calibrated_savings_price_the_accepted_change_not_local_tokens(tmp_path):
+    ledger = Ledger(tmp_path / "m.db")
+    now = time.time()
+    p = Prices(5, 25, 0.5, 6.25, avoided_base_usd=0.5, avoided_usd_per_line=0.01)
+    for job in ("kept", "redo", "noisy"):
+        ledger.upsert_job(job, "a", "s", "/wt", now, "done", now)
+    # Local token volume doesn't matter any more: a chatty local model doesn't "save" more.
+    ledger.record_llm("a", "kept", "s", "code", 50_000_000, 100_000, 0, 1000, ts=now)
+    ledger.record_llm("a", "noisy", "s", "code", 1_000, 10, 0, 1000, ts=now)
+    ledger.set_outcome("kept", "accepted", files_changed=3, lines_added=150, lines_deleted=50)  # 0.5 + 2.0
+    ledger.set_outcome("noisy", "accepted")  # no stats from an old bridge: base only
+    ledger.set_outcome("redo", "redone", lines_added=999, lines_deleted=0)
+    mill = {"input_tokens": 0, "cache_write_tokens": 0, "cache_read_tokens": 1_000_000, "output_tokens": 0,
+            "turns": 2}  # 0.5 USD each
+    for job in ("kept", "redo"):
+        ledger.set_orchestrator("a", job, 0, 0, 3_000_000, 0, 6, ts=now)
+        ledger.set_orchestrator_parts(job, {"mechanics": mill, "review": mill, "rework": mill})
+    ledger.set_orchestrator_parts("kept", {"mechanics": mill, "review": mill})  # replaced as a whole
+    ledger.set_orchestrator("a", "noisy", 0, 0, 2_000_000, 0, 4, ts=now)
+    ledger.set_orchestrator_parts("noisy", {"mechanics": mill, "spec": mill})  # the spec is design: process
+    r = ledger.report(1, None, p, now=now)
+    n = r["net"]
+    assert n["method"] == "calibrated"
+    jobs = {j["job_id"]: j for j in r["recent_jobs"]}
+    assert jobs["kept"]["avoided_usd"] == 2.5 and jobs["kept"]["overhead_usd"] == 0.5
+    assert jobs["kept"]["process_usd"] == 0.5 and jobs["kept"]["net_usd"] == 2.0
+    assert jobs["kept"]["lines_added"] == 150 and jobs["kept"]["parts"] == {"mechanics": 0.5, "review": 0.5}
+    assert jobs["noisy"]["avoided_usd"] == 0.5
+    assert jobs["noisy"]["overhead_usd"] == 0.5 and jobs["noisy"]["process_usd"] == 0.5 and jobs["noisy"]["net_usd"] == 0
+    assert jobs["redo"]["avoided_usd"] == 0 and jobs["redo"]["overhead_usd"] == 1.0  # wasted jobs still cost Claude
+    assert jobs["redo"]["net_usd"] == -1.0
+    assert n["avoided_usd"] == 3.0 and n["overhead_usd"] == 2.0 and n["process_usd"] == 1.5
+    assert n["mechanics_usd"] == 1.5 and n["rework_usd"] == 0.5 and n["net_usd"] == 1.0
+    assert n["lines_accepted"] == 200 and n["accepted_without_stats"] == 1
+    assert r["by_user"][0]["net_usd"] == 1.0 and r["by_day"][-1]["avoided_usd"] == 3.0
+    with pytest.raises(ValueError):
+        ledger.set_orchestrator_parts("kept", {"planning": mill})
 
 
 def test_old_ledger_gets_new_job_columns(tmp_path):
@@ -317,3 +359,14 @@ def test_outcome_and_orchestrator_endpoints(env):
     job = client.get("/v1/usage", headers=H("bob")).json()["recent_jobs"][0]
     assert job["outcome"] == "accepted" and job["revisions"] == 1
     assert job["orchestrator"]["output_tokens"] == 40 and job["orchestrator"]["turns"] == 2
+    assert job["parts"] is None and job["overhead_usd"] == job["orchestrator"]["cost_usd"]
+    parts = {"mechanics": body, "review": body}
+    bad = {**body, "parts": {"planning": body}}
+    assert client.put(f"/v1/jobs/{jid}/orchestrator-usage", json=bad, headers=H("bob")).status_code == 400
+    assert client.put(f"/v1/jobs/{jid}/orchestrator-usage", json={**body, "parts": parts},
+                      headers=H("bob")).status_code == 200
+    stats = {"outcome": "accepted", "files_changed": 2, "lines_added": 30, "lines_deleted": 5}
+    assert client.put(f"/v1/jobs/{jid}/outcome", json=stats, headers=H("bob")).status_code == 200
+    job = client.get("/v1/usage", headers=H("bob")).json()["recent_jobs"][0]
+    assert job["lines_added"] == 30 and job["files_changed"] == 2
+    assert set(job["parts"]) == {"mechanics", "review"} and job["process_usd"] == job["parts"]["review"]

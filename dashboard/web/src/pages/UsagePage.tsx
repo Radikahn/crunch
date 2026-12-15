@@ -37,13 +37,15 @@ export function UsagePage() {
       col.accessor('outcome', { header: 'Outcome', cell: (c) => <OutcomeBadge outcome={c.getValue()} /> }),
       col.accessor('revisions', { header: 'Revisions', meta: { align: 'right' } }),
       col.accessor('total_tokens', { header: 'Local tokens', cell: (c) => compactNumber(c.getValue()), meta: { align: 'right' } }),
-      col.accessor('est_savings_usd', { header: 'Gross', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
-      col.accessor((j) => j.orchestrator?.cost_usd ?? -1, {
-        id: 'claude',
-        header: 'Claude cost',
-        cell: (c) => (c.row.original.orchestrator ? usd(c.row.original.orchestrator.cost_usd) : <span className="text-subdued">—</span>),
+      col.accessor((j) => (j.lines_added ?? 0) + (j.lines_deleted ?? 0), {
+        id: 'lines',
+        header: 'Lines kept',
+        cell: (c) => (c.row.original.lines_added == null ? <span className="text-subdued">—</span> : compactNumber(c.getValue())),
         meta: { align: 'right' },
       }),
+      col.accessor('avoided_usd', { header: 'Avoided', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
+      col.accessor('overhead_usd', { header: 'Claude overhead', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
+      col.accessor('process_usd', { header: 'Claude spec + review', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
       col.accessor('net_usd', { header: 'Net', cell: (c) => <span className="font-[550]">{usd(c.getValue())}</span>, meta: { align: 'right' } }),
       col.accessor((j) => j.finished ?? j.created, {
         id: 'when',

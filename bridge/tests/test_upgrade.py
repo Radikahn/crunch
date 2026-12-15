@@ -90,7 +90,7 @@ def test_check_only_changes_nothing(env, monkeypatch, capsys):
     serve(monkeypatch, tb)
     install_old(config.SRC_DIR)
     assert upgrade.run(check_only=True) == 0
-    assert "update available: aaaaaaaaaaaa -> " + ver(tb) in capsys.readouterr().out
+    assert "update available: aaaaaaaaaaaa → " + ver(tb) in capsys.readouterr().out
     assert (config.SRC_DIR / "old.txt").exists() and env.calls == []
 
 
@@ -105,7 +105,7 @@ def test_upgrade_replaces_install(env, monkeypatch, capsys):
     assert not (config.SRC_DIR / "old.txt").exists()
     assert not (config.DATA_DIR / "src.old").exists()
     assert ["uv", "tool", "install", "--force", "--editable", str(config.SRC_DIR / "bridge")] in env.calls
-    assert "upgraded aaaaaaaaaaaa -> " in capsys.readouterr().out
+    assert "upgraded aaaaaaaaaaaa → " in capsys.readouterr().out
 
 
 def test_sha_mismatch_keeps_old(env, monkeypatch):
