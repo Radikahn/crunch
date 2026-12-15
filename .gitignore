@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+server/.env
+server/keys.yaml
+*.db
+*.db-wal
+*.db-shm
+node_modules/
+dist/
+bench-results/
