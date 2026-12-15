@@ -49,8 +49,8 @@ export function UsersPage() {
       meta: { align: 'right' },
     }),
     col.accessor('llm_calls', { header: 'Model calls', cell: (c) => compactNumber(c.getValue()), meta: { align: 'right' } }),
-    col.accessor('est_savings_usd', { header: 'Gross', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
-    col.accessor('orchestrator_usd', { header: 'Claude cost', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
+    col.accessor('avoided_usd', { header: 'Avoided', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
+    col.accessor('overhead_usd', { header: 'Claude overhead', cell: (c) => usd(c.getValue()), meta: { align: 'right' } }),
     col.accessor('net_usd', {
       header: 'Net (before infra)',
       cell: (c) => <span className="font-[550]">{usd(c.getValue())}</span>,
@@ -93,7 +93,7 @@ export function UsersPage() {
             data={rows}
             columns={columns}
             rowKey={(r) => r.user}
-            initialSort={[{ id: 'est_savings_usd', desc: true }]}
+            initialSort={[{ id: 'avoided_usd', desc: true }]}
             onRowClick={(r) => navigate({ to: '/usage', search: { user: r.user, days } })}
             empty={<div className="p-4 text-subdued">No usage in this period.</div>}
           />

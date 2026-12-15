@@ -77,6 +77,8 @@ def test_install_hook_idempotent_and_preserves_settings(tmp_path):
     assert data["model"] == "x"
     commands = [h["command"] for g in data["hooks"]["SessionStart"] for h in g["hooks"]]
     assert commands == ["other", "/bin/crunch hook session-start"]
+    assert data["hooks"]["PreToolUse"] == [
+        {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": "/bin/crunch hook pre-agent"}]}]
 
 
 def test_hook_command_is_shell_safe_on_windows():
@@ -114,3 +116,18 @@ def test_hook_reports_worktree_mode(repo, tmp_path, monkeypatch):
     assert "Worktree mode is ON" in json.loads(run_hook(repo))["hookSpecificOutput"]["additionalContext"]
     optin.set_worktree_mode(False, repo)
     assert "Worktree mode is OFF" in json.loads(run_hook(repo))["hookSpecificOutput"]["additionalContext"]
+
+
+def test_install_agent_links_and_refreshes(tmp_path):
+    src = tmp_path / "src" / "crunch-driver.md"
+    src.parent.mkdir()
+    src.write_text("---\nname: crunch-driver\n---\n")
+    agents = tmp_path / "agents"
+    assert optin.install_agent(agents, src) == "linked"
+    assert (agents / "crunch-driver.md").read_text() == src.read_text()
+    assert optin.install_agent(agents, src) == "present"
+    (agents / "crunch-driver.md").unlink()
+    (agents / "crunch-driver.md").write_text("stale copy")
+    assert optin.install_agent(agents, src) == "linked"
+    assert optin.install_agent(agents, tmp_path / "nope.md") == "missing"
+    assert optin.DRIVER_AGENT.exists()  # shipped in the repo next to the skill

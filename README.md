@@ -16,7 +16,7 @@ Engineer's machine                                   GPU server (LAN, one Blackw
                                                      └──────────────────────────────────────────┘
 ```
 
-**Flow** (once crunch is enabled, see [Turning crunch on](#turning-crunch-on)): Claude plans with the engineer, then creates a git worktree (under `.crunch/` in the project folder) and calls `crunch_delegate`. The worktree is uploaded to a private sandbox. The local model explores it and submits a plan, which Claude approves or corrects. The model then writes the code; it can install runtimes and dependencies and run checks and tests in its sandbox. When it finishes, the bridge applies the result to the worktree as a patch. Claude runs tests and reviews the diff, and sends feedback with `crunch_revise` until the change is accepted.
+**Flow** (once crunch is enabled, see [Turning crunch on](#turning-crunch-on)): Claude plans with the engineer: the design, the test cases the change must pass, the check commands, and the files it may touch. It then hands the spec to a `crunch-driver` subagent, which runs the job in a small, fresh context so the planning conversation isn't re-read on every poll. The bridge creates a git worktree (under `.crunch/<slug>`, branch `crunch/<slug>`) and uploads it to a private sandbox. The local model writes the tests first; the driver reviews them, and once approved they are locked. The model then writes the code; it can install runtimes and dependencies and run checks in its sandbox. The gateway won't accept the result until the checks pass (it sends failures back to the model itself, a few rounds at most). The bridge applies the result as a patch, the driver reviews the diff, sends feedback with `crunch_revise` if needed, and records the outcome; accepted work is committed on the task branch. Claude spends its tokens on planning and review; the code is written locally.
 
 ## Repo layout
 
@@ -29,6 +29,7 @@ Engineer's machine                                   GPU server (LAN, one Blackw
 | `prompts/` | Local model's system and phase prompts (mounted live, so edits take effect without a rebuild) |
 | `bridge/` | `crunch` CLI + MCP server for Claude Code |
 | `skill/crunch/SKILL.md` | Claude Code skill: the orchestration workflow |
+| `skill/agents/crunch-driver.md` | Claude Code subagent that runs one job (delegate, review, revise, finish) in a fresh context |
 | `updater/` | Update server container: serves the client files, `install.sh`/`install.ps1` and `crunch upgrade` |
 | `scripts/install-client.sh` | One-shot setup for an engineer |
 | `scripts/smoke_test.py` | Live end-to-end and isolation checks |
@@ -80,11 +81,23 @@ $env:CRUNCH_KEY='crk-yourkey'; irm http://gpu-box:8090/install.ps1 | iex
 
 The gateway URL defaults to the same machine on port 8080; override with `CRUNCH_URL=http://other:8080`. Installing from a git checkout still works: `./scripts/install-client.sh http://gpu-box:8080 crk-yourkey` (or `scripts\install-client.ps1`), but then `crunch upgrade` does not apply.
 
-Either script installs the `crunch` CLI with `uv tool`, registers the MCP server in Claude Code (both CLI and desktop) at user scope, links the skill into `~/.claude/skills/crunch` (a directory junction on Windows, so no admin rights are needed), and adds a SessionStart hook to `~/.claude/settings.json`. Restart Claude Code afterwards. `crunch doctor` checks your connection and key.
+Either script installs the `crunch` CLI with `uv tool`, registers the MCP server in Claude Code (both CLI and desktop) at user scope, links the skill into `~/.claude/skills/crunch` (a directory junction on Windows, so no admin rights are needed), links the `crunch-driver` subagent into `~/.claude/agents/`, and adds a SessionStart hook to `~/.claude/settings.json`. Restart Claude Code afterwards. `crunch doctor` checks your connection and key.
 
 ### Updating
 
 Use `crunch upgrade` to check for and install updates from an update server. Set `update_url` in `~/.config/crunch/config.toml` or the environment variable `CRUNCH_UPDATE_URL` to point at the update server. Use `crunch upgrade --check` to see if an update is available without installing.
+
+### Shell completions
+
+The installer adds tab completion for your shell (from `$SHELL`): commands, flags and their values. To add it yourself, or for another shell, run `crunch completions --install` (or `crunch completions zsh|bash|fish --install`). It writes to:
+
+| Shell | File | Notes |
+|---|---|---|
+| zsh | `~/.zfunc/_crunch` | `~/.zfunc` must be on `$fpath` before `compinit`; the command prints the line to add if your `.zshrc` lacks it |
+| bash | `~/.local/share/bash-completion/completions/crunch` | Loaded by bash-completion 2; without it, `source` the file from `~/.bashrc` |
+| fish | `~/.config/fish/completions/crunch.fish` | Loaded automatically |
+
+`crunch completions <shell>` prints the script instead, e.g. `crunch completions fish | source` to try it. The scripts are generated from the CLI itself, and `crunch upgrade` rewrites installed ones so they stay current. Run `crunch --help`, or `crunch <command> --help`, for every command with examples.
 
 **Windows notes.** Only the client runs on Windows; the server stays on Linux. Credentials are in `%USERPROFILE%\.config\crunch\config.toml`. If git checks files out with CRLF (`core.autocrlf=true`, the Git for Windows default), the bridge uploads them as LF, so the model sees the repo's real line endings. `git apply` writes CRLF again when the changes come back. File modes come from git's index, so executable scripts stay executable in the sandbox.
 
@@ -133,7 +146,7 @@ crunch watch --raw           # JSON lines on stdout, for piping
 ```
 
 It shows the model's messages, tool calls with their output, edits as diffs, and Claude's approvals and revisions,
-live, next to the job's token metrics (input, output, cached, speed, estimated savings) per phase.
+live, next to the job's token metrics (input, output, cached, speed, cost at Claude prices) per phase.
 Keys: `↑/↓` + `enter` pick a thread, `j` next job, `a` all users (admins), `space` pause, `e` expand output,
 `d` diff, `/` filter, `q` quit.
 

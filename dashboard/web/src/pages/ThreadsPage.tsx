@@ -65,7 +65,7 @@ export function ThreadsPage() {
       }),
       col.accessor((t) => t.usage.est_savings_usd, {
         id: 'savings',
-        header: 'Est. savings',
+        header: 'At Claude prices',
         cell: (c) => usd(c.getValue()),
         meta: { align: 'right' },
       }),

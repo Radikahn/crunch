@@ -1,79 +1,59 @@
 ---
 name: crunch
-description: Plan with the user, then hand code writing to the team's local coding model (crunch MCP tools) and act as orchestrator, reviewer and tester. Opt-in only - use it for implementation work (features, refactors, bug fixes, new modules) ONLY when the session context says crunch is enabled for this repository (the engineer ran `crunch enable`) or the user explicitly asks to use crunch in this session. Having the crunch_* tools available is not enough. Skip it when the user says to write the code yourself or the change is a few lines.
+description: Plan with the user, then hand code writing to the team's local coding model (crunch) through a crunch-driver subagent that delegates, reviews and records each job. Opt-in only - use it for implementation work (features, refactors, bug fixes, new modules) ONLY when the session context says crunch is enabled for this repository (the engineer ran `crunch enable`) or the user explicitly asks to use crunch in this session. Having the crunch_* tools available is not enough. Skip it when the user says to write the code yourself or the change is a few lines.
 ---
 
-# Crunch: you plan and review, the local model writes the code
+# Crunch: you design and evaluate, the local model writes the code
 
-Your Claude tokens are limited, while the local model on the team's GPU server costs nothing to run. Spend your tokens on **understanding, design, specs, review and testing**. Hand **code writing** to the local model through the `crunch_*` MCP tools.
+Your tokens go furthest on understanding, design, specs and judgement. Code writing goes to the local model on the team's GPU server, which runs in a private sandbox with a copy of the worktree. It can install runtimes and run builds and tests there. It cannot see your machine, the user or this conversation: it only knows the spec and the repo.
 
-The local model runs in a private sandbox on the server, with a copy of your worktree. It can install runtimes and dependencies and run builds, linters and tests there. It cannot see your machine, the user, or this conversation. It only knows what you put in the task spec and what it reads in the repo.
+What makes this cheap or expensive is not the code: it's your turns. Every tool call you make in this session re-reads the whole conversation. So this session plans and decides; a **crunch-driver** subagent, started with a small fresh context, does all the delegating, waiting and reviewing, and reports back in a few lines.
 
 ## When to use it
 
 Crunch is **off by default**. Use it only when one of these is true:
-- The session context says crunch is enabled for this repository. The engineer ran `crunch enable` in the repo, and a SessionStart hook reports it. It covers every worktree of that repo.
+- The session context says crunch is enabled for this repository (`crunch enable`, reported by a SessionStart hook). It covers every worktree of that repo.
 - The user explicitly asks you to use crunch in this session. That applies to the rest of the session, in any repo.
 
-Otherwise write the code yourself as usual and don't call the `crunch_*` tools. If you're unsure, run `crunch status` in the repo: exit 0 means it's enabled. Don't run `crunch enable` yourself unless the user asks you to.
+Otherwise write the code yourself as usual. If you're unsure, run `crunch status` in the repo: exit 0 means it's enabled. Don't run `crunch enable` yourself unless the user asks you to.
 
 ## Workflow
 
 ### 1. Plan with the user (you)
-- Clarify requirements and explore the code yourself, only as far as you need to design the change.
-- Agree on the design: modules, interfaces, data shapes, edge cases, and test strategy.
-- Split the work into **tasks that each produce a coherent, reviewable diff**. Big chunks are cheaper than many small ones. Independent tasks can run in parallel.
+This is the work you're here for; do it properly.
+- Clarify requirements and explore the code as far as the design needs.
+- Agree on the design: modules, interfaces, data shapes, edge cases, error handling.
+- Decide how it will be verified: the **test cases** (behaviour, written as cases, not code) and the **checks** (commands that must pass).
+- Split the work into tasks that each produce one coherent, reviewable diff. Bigger tasks are cheaper than many small ones. Independent tasks can run in parallel.
 
-### 2. Create a worktree per task (you), unless worktree mode is off
-Check the session context for "Worktree mode is ON/OFF" (or run `crunch worktree`). Default is ON.
+### 2. Write the spec (you)
+Use the template below. Don't write the tests or the code yourself: the test cases are the spec, and the local model turns them into tests that the driver reviews before any implementation starts.
 
-**ON:**
-```bash
-git worktree add .crunch/<slug> -b crunch/<slug>   # from the base branch
+### 3. Hand it to a crunch-driver (subagent)
+Start one `crunch-driver` subagent per task (the Agent tool, `subagent_type: "crunch-driver"`), with this prompt:
+
 ```
-Always create worktrees inside the project folder the Claude session was started in, under `.crunch/` (relative to that root). Never place them outside the project folder (no `../` paths). Keep `.crunch/` out of git: `grep -qx '.crunch/' "$(git rev-parse --git-path info/exclude)" || echo '.crunch/' >> "$(git rev-parse --git-path info/exclude)"`.
-**OFF:** don't create a worktree or branch. Work in the checkout and branch the session is already in and use its path as `worktree_path`. Only one open job per checkout, so run tasks one at a time. Skip `git worktree remove` at the end; still call `crunch_close`.
+Project: <absolute path of the project the session started in>
+Slug: <short-task-name>            (worktree mode ON; write "in place" when it is OFF)
+Commit message: <one line>
 
-The user can change this at any time. If they ask you not to use a new worktree (or to use one again), run `crunch worktree off|on` for a persistent per-repo setting ("for this project"), or just follow it for the current session if they say "for this session". `crunch worktree off --all-repos` changes the default for every repo.
-Make sure the worktree contains everything the model needs. All non-ignored files are uploaded, including uncommitted ones. If you want tests to guide the model, write the test files now (see step 5). Tests are the best spec there is.
+<the spec, from the template below>
+```
 
-### 3. Delegate (local model)
-`crunch_delegate(worktree_path, task)` returns right away with a job id. **Write the spec using the template below.** For parallel tasks, delegate all of them before you wait on any.
+The prompt is the only copy of the spec: the driver hands it to crunch by reference instead of typing it out again, so keep these three lines first and the section headings as in the template.
 
-### 4. Confirm the plan (both)
-`crunch_wait(job_id)` returns the model's plan: its understanding, approach, the files it will touch, and any questions.
-- If it's right, call `crunch_respond(job_id, approve=true, message=<answers to its questions, if any>)`.
-- If it's wrong, call `crunch_respond(job_id, approve=false, message=<specific corrections>)`, then wait again.
-- Check the file list carefully. Catching a misunderstanding here costs almost nothing. Catching it after coding costs a full round.
+- Worktree mode: check the session context for "Worktree mode is ON/OFF" (or run `crunch worktree`). ON (the default): give a slug; the bridge creates `.crunch/<slug>` on branch `crunch/<slug>`. OFF: "in place", one task at a time.
+- Run drivers in the background when the user wants to keep working with you; start parallel tasks together.
+- Don't call the `crunch_*` tools in this session yourself, and don't poll the driver.
 
-### 5. Work in parallel while it codes (you)
-Don't sit idle on `crunch_wait`. Meanwhile, you can:
-- write or refine tests for the task in **a different file** from the ones the model is editing. Better, write them before delegating.
-- prepare the spec for the next task, or review another job.
-- `crunch_wait` returns after about 4 minutes if the job is still running. Call it again.
+### 4. Act on the report (you)
+The driver's report starts with `job <id>: <outcome>` and lists only what needs you: checks, where the change is (usually branch `crunch/<slug>`, committed), and anything to decide. The checks it reports were run by the gateway on the final code, and the driver reviewed the diff: don't run them again, inspect git or re-read the diff unless the report flags a problem. Every turn here re-reads this whole conversation, which by now is the most expensive context in the session. Tell the user, and merge or rebase into their branch as they prefer. If a task came back `redone` or `abandoned`, re-plan it with the user: a better spec usually fixes it; writing it yourself is the last resort.
 
-Don't edit files the model is changing in that worktree while the job runs. Its patch is applied on top of your copy when the job finishes.
+If the crunch-driver agent isn't available (older install), follow its steps yourself (`~/.claude/agents/crunch-driver.md`, or the crunch_* tool descriptions) and keep your own turns to the minimum.
 
-### 6. Review and test (you)
-When the job is done, `crunch_wait` applies the changes to the worktree as uncommitted edits and shows a diffstat.
-1. Run the tests, type checker and linter **locally** first. These are cheap and give an objective signal.
-2. Read `git diff`. Focus on logic, edge cases, security, and whether the code follows the spec and the repo's conventions. Don't re-read code that tests already cover well.
-3. Check the model's `open_issues`.
+## Spec template
 
-### 7. Iterate (local model) or take over (you)
-- If there are problems, call `crunch_revise(job_id, message)` with **specific** feedback: failing test names, error excerpts, `file:line`, and what the correct behaviour is. Your current worktree, including any fixes you made, is re-synced first. Then call `crunch_wait` again.
-- **After 2–3 rounds**, or if the remaining fix is only a few lines, fix it yourself. Explaining a small fix costs more than making it.
-- Once it's accepted, commit in the worktree, merge or rebase into the user's branch as they prefer.
-- **Always** call `crunch_finish(job_id, outcome)` when you are done with a job, before `crunch_close`:
-  - `accepted`: the model's change was kept, including when you made small fixes on top.
-  - `redone`: you or the engineer rewrote most of it.
-  - `abandoned`: the change was dropped.
-  Be honest: this feeds the team's savings report, which is only credible if failures are recorded too.
-- Then `crunch_close(worktree_path)` and, if you made a worktree, `git worktree remove`.
-
-## Task spec template
-
-The local model is capable but literal. Spell everything out. No spec should need this conversation to be understood.
+The local model is capable but literal. No spec should need this conversation to be understood.
 
 ```
 ## Goal
@@ -85,26 +65,30 @@ The local model is capable but literal. Spell everything out. No spec should nee
 - Conventions: <error handling, logging, naming, test framework, style rules>
 
 ## Changes
-1. <file>: <exact change; signatures and types for new public functions/classes>
+1. <file>: <the change; signatures and types for new public functions/classes>
 2. ...
 
 ## Interfaces / contracts
 <exact signatures, data shapes, API routes, DB fields - anything other code depends on>
 
-## Acceptance criteria
-- <observable behaviour, edge cases, error cases>
-- Tests that must pass: <command and test files>  (do not modify them)
-- Checks: <e.g. `npx tsc --noEmit`, `ruff check`, `pytest tests/foo -q`>
+## Test cases
+- <behaviour: given / when / then, including edge and error cases; one per line>
+
+## Checks
+- `<a command that must pass in the sandbox, e.g. uv run pytest -q tests/test_x.py>`
+- `<one per bullet, in backticks, e.g. npx tsc --noEmit>`
+
+## Scope
+- `<a glob of files this task may change, e.g. src/orders/>`
+- `<one per bullet, in backticks, e.g. tests/test_orders*.py>`
 
 ## Out of scope
 <what not to touch: public APIs, unrelated files, formatting, dependencies to avoid>
 ```
 
 ## Rules of thumb
-- **Delegate:** new code, boilerplate, CRUD, adapters, UI components, migrations, implementing to tests, mechanical refactors, and fixing type and lint errors.
-- **Keep for yourself:** design decisions, subtle concurrency or security code, one-line fixes, and anything needing knowledge outside the repo that you can't fit in a spec.
-- Never paste file contents into a spec. Give paths and symbols. The model reads the repo itself.
-- Use `require_plan=false` only for trivial, unambiguous tasks.
-- `crunch_exec(worktree, command, sync_first=true)` runs a command in the sandbox. Use it when a runtime is missing locally.
-- `crunch_status` lists open sessions and jobs. Each worktree has one open job at a time.
-- If the crunch server is unreachable (`crunch_status` fails), tell the user and ask whether to write the code yourself.
+- **Delegate:** new code, boilerplate, CRUD, adapters, UI components, migrations, mechanical refactors, implementing to tests, fixing type and lint errors.
+- **Keep for yourself:** design decisions, subtle concurrency or security code, one-line fixes, and anything that needs knowledge you can't fit in a spec.
+- Never paste file contents into a spec. Give paths and symbols; the model reads the repo itself.
+- Checks are what let the gateway send failures back to the model without you. Give every task at least one: the test command for its test cases, plus the type checker or linter if the repo has them.
+- If the crunch server is unreachable (`crunch status`), tell the user and ask whether to write the code yourself.

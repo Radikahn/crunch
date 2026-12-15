@@ -77,8 +77,15 @@ services:
       CRUNCH_PRICE_OUT_PER_MTOK: ${PRICE_OUT_PER_MTOK:-25}
       CRUNCH_PRICE_CACHE_READ_PER_MTOK: ${PRICE_CACHE_READ_PER_MTOK:-0.5}
       CRUNCH_PRICE_CACHE_WRITE_PER_MTOK: ${PRICE_CACHE_WRITE_PER_MTOK:-6.25}
+      # Net savings (docs/observability.md#net-savings): `crunch benchmark` fits these two. While both are 0 the
+      # gateway uses the legacy estimate, local tokens at Claude prices x COUNTERFACTUAL_FACTOR.
+      CRUNCH_AVOIDED_BASE_USD: ${AVOIDED_BASE_USD:-0}
+      CRUNCH_AVOIDED_USD_PER_LINE: ${AVOIDED_USD_PER_LINE:-0}
       CRUNCH_COUNTERFACTUAL_FACTOR: ${COUNTERFACTUAL_FACTOR:-1.0}
       CRUNCH_INFRA_MONTHLY_USD: ${INFRA_MONTHLY_USD:-0}
+      # Name a second gateway on the same Docker host (e.g. an eval instance). Its containers and runtime volumes
+      # are prefixed with it, and each gateway only cleans up its own leftovers. Empty for the main gateway.
+      CRUNCH_INSTANCE: ${CRUNCH_INSTANCE:-}
     volumes:
       - ./keys.yaml:/etc/crunch/keys.yaml:ro
       - ../prompts:/etc/crunch/prompts:ro

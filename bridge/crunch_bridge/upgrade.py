@@ -145,80 +145,82 @@ def install_tarball(data: bytes, version: str, src_dir: Path) -> None:
 
 def run(check_only: bool = False, force: bool = False) -> int:
     """Main entry point for the upgrade command.
-    
+
     Returns exit code (0 for success, 1 for error).
     """
+    from . import ui
+
     update_url = config.update_url()
     if update_url is None:
-        print(f"crunch: no update server configured. Set update_url in {config.CONFIG_FILE} or CRUNCH_UPDATE_URL.",
-              file=sys.stderr)
+        ui.error("no update server configured.",
+                 detail=f"Set update_url in {ui.esc(config.CONFIG_FILE)}, or CRUNCH_UPDATE_URL.")
         return 1
-    
+
     if not config.SRC_DIR.exists():
-        print(f"crunch: this install is not managed by the update server. "
-              f"Use `git pull` to update from source, or reinstall with the install script.",
-              file=sys.stderr)
+        ui.error("this install is not managed by the update server.",
+                 detail=f"Update from source with {ui.cmd('git pull')}, or reinstall with the install script.")
         return 1
-    
-    # Fetch latest version
+
     try:
-        latest = fetch_latest(update_url)
+        with ui.status("Checking for updates…"):
+            latest = fetch_latest(update_url)
     except UpgradeError as e:
-        print(f"crunch: {e}", file=sys.stderr)
+        ui.error(ui.esc(e))
         return 1
-    
-    # Get installed version
+
     installed = installed_version(config.SRC_DIR)
-    
+
     if latest == installed and not force:
-        print(f"crunch is up to date ({installed}).")
+        ui.success(f"crunch is up to date [muted]({ui.esc(installed)})[/]")
         return 0
-    
+
     if check_only:
-        print(f"update available: {installed or 'unknown'} -> {latest}")
+        ui.out().print(f"[accent]↑[/] update available: [muted]{ui.esc(installed or 'unknown')}[/] {ui.ARROW} "
+                       f"[heading]{ui.esc(latest)}[/]")
+        ui.hint(f"Install it with {ui.cmd('crunch upgrade')}")
         return 0
-    
-    # Download the tarball
+
     try:
-        with httpx.Client(timeout=120, follow_redirects=True) as client:
+        with ui.status(f"Downloading {latest}…"), httpx.Client(timeout=120, follow_redirects=True) as client:
             response = client.get(f"{update_url}/crunch.tar.gz")
             response.raise_for_status()
             data = response.content
     except httpx.HTTPError as e:
-        print(f"crunch: failed to download update from {update_url}: {e}", file=sys.stderr)
+        ui.error(f"failed to download the update from {ui.esc(update_url)}", detail=ui.esc(e))
         return 1
-    
-    # Install the tarball
+
     try:
-        install_tarball(data, latest, config.SRC_DIR)
+        with ui.status("Installing…"):
+            install_tarball(data, latest, config.SRC_DIR)
     except UpgradeError as e:
-        print(f"crunch: upgrade failed: {e}", file=sys.stderr)
+        ui.error(f"upgrade failed: {ui.esc(e)}")
         return 1
-    
-    # Refresh the CLI
+
+    bridge_dir = config.SRC_DIR / "bridge"
+    manual = f"Run it yourself: {ui.cmd(f'uv tool install --force --editable {bridge_dir}')}"
     try:
-        # Use uv to reinstall the editable bridge
-        result = subprocess.run([
-            "uv", "tool", "install", "--force", "--editable", str(config.SRC_DIR / "bridge")
-        ], check=False, capture_output=True, text=True)
+        with ui.status("Refreshing the CLI…"):
+            result = subprocess.run([
+                "uv", "tool", "install", "--force", "--editable", str(config.SRC_DIR / "bridge")
+            ], check=False, capture_output=True, text=True)
         if result.returncode != 0:
-            print(f"crunch: files updated but CLI refresh failed: {result.stderr.strip()}", file=sys.stderr)
-            print("Manually run: uv tool install --force --editable", config.SRC_DIR / "bridge", file=sys.stderr)
+            ui.error(f"files updated, but the CLI refresh failed: {ui.esc(result.stderr.strip())}", detail=manual)
             return 1
     except FileNotFoundError:
-        print("crunch: uv not found. Files updated but CLI refresh failed.", file=sys.stderr)
-        print("Manually run: uv tool install --force --editable", config.SRC_DIR / "bridge", file=sys.stderr)
+        ui.error("uv not found: files updated, but the CLI refresh failed.", detail=manual)
         return 1
-    
-    # Reinstall the hook
-    try:
-        crunch_bin = shutil.which("crunch") or sys.argv[0]
-        result = subprocess.run([crunch_bin, "install-hook"], check=False, capture_output=True, text=True)
-        if result.returncode != 0:
-            print(f"warning: failed to reinstall hook: {result.stderr.strip()}", file=sys.stderr)
-    except Exception:
-        print("warning: failed to reinstall hook", file=sys.stderr)
-    
-    # Report success
-    print(f"upgraded {installed or 'unknown'} -> {latest}. Restart Claude Code to pick up the new skill and MCP server.")
+
+    # The new CLI re-registers the hook and rewrites any installed completion scripts.
+    crunch_bin = shutil.which("crunch") or sys.argv[0]
+    for args, what in ((["install-hook"], "reinstall the SessionStart hook"),
+                       (["completions", "--refresh"], "refresh shell completions")):
+        try:
+            result = subprocess.run([crunch_bin, *args], check=False, capture_output=True, text=True)
+            if result.returncode != 0:
+                ui.warn(f"failed to {what}: {ui.esc(result.stderr.strip())}")
+        except Exception:
+            ui.warn(f"failed to {what}")
+
+    ui.success(f"upgraded [muted]{ui.esc(installed or 'unknown')}[/] {ui.ARROW} [heading]{ui.esc(latest)}[/]",
+               detail="Restart Claude Code to pick up the new skill and MCP server.")
     return 0

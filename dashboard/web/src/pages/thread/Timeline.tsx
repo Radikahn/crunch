@@ -270,8 +270,10 @@ const Item = memo(function Item({ item, live, latestCallId }: { item: TimelineIt
     case 'planner':
       return (
         <div>
-          <Who name="Claude" tone="claude" time={e.ts}>
-            <Badge tone={e.action === 'approve' ? 'success' : 'warning'}>{PLANNER_LABEL[e.action] ?? e.action}</Badge>
+          <Who name={e.auto ? 'Gateway' : 'Claude'} tone="claude" time={e.ts}>
+            <Badge tone={e.action === 'approve' ? 'success' : 'warning'}>
+              {e.auto ? 'Approved the plan (no questions, in scope)' : (PLANNER_LABEL[e.action] ?? e.action)}
+            </Badge>
           </Who>
           {e.text && (
             <div className="pl-8">
@@ -311,6 +313,22 @@ const Item = memo(function Item({ item, live, latestCallId }: { item: TimelineIt
         <div className="ml-8 flex items-start gap-2 text-xs text-subdued">
           <Info size={14} className="mt-0.5 shrink-0" />
           <span>The model replied without calling a tool, so the gateway nudged it: “{e.text}”</span>
+        </div>
+      )
+    case 'verification':
+      return (
+        <div className="ml-8">
+          <Banner
+            tone={e.passed ? 'success' : 'critical'}
+            title={`Planner's checks ${e.passed ? 'passed' : 'failed'} (attempt ${e.rounds})`}
+          >
+            {e.checks
+              .filter((c) => c.exit_code !== 0)
+              .map((c) => `${c.command} exited ${c.exit_code}`)
+              .join('; ')}
+            {e.restored_tests.length > 0 && ` Restored approved tests: ${e.restored_tests.join(', ')}.`}
+            {e.out_of_scope.length > 0 && ` Outside scope: ${e.out_of_scope.join(', ')}.`}
+          </Banner>
         </div>
       )
     case 'compaction':

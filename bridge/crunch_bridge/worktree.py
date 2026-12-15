@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import subprocess
 import tarfile
 from dataclasses import dataclass, field
@@ -133,3 +134,90 @@ def apply_patch(root: Path, patch: str, save_to: Path) -> Applied:
         f"Partial apply with .rej files: {'ok' if rej.returncode == 0 else 'some hunks rejected'}. "
         f"Full patch saved at {save_to}.\n{r.stderr.decode()[-2000:]}",
     )
+
+
+# ---- task worktrees (created and cleaned up by the bridge, so Claude doesn't spend turns on git housekeeping) ----
+
+SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def head(root: Path) -> str:
+    r = _git(root, "rev-parse", "HEAD")
+    return r.stdout.decode().strip() if r.returncode == 0 else ""
+
+
+def create_task_worktree(project: Path, slug: str, base: str = "HEAD") -> Path:
+    """`git worktree add .crunch/<slug> -b crunch/<slug> <base>` inside the project, with .crunch/ kept out of git.
+    Reuses the worktree if it already exists (e.g. a second job for the same task)."""
+    if not SLUG.match(slug):
+        raise ValueError(f"invalid slug {slug!r}: use letters, digits, '.', '_' or '-'")
+    dest = project / ".crunch" / slug
+    exclude = Path(_git(project, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+                   .stdout.decode().strip())
+    lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
+    if ".crunch/" not in lines:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("\n".join(lines + [".crunch/"]) + "\n", encoding="utf-8")
+    if dest.exists():
+        return toplevel(str(dest))
+    r = _git(project, "worktree", "add", str(dest), "-b", f"crunch/{slug}", base)
+    if r.returncode != 0:  # the branch may exist from an earlier run: check it out instead
+        r = _git(project, "worktree", "add", str(dest), f"crunch/{slug}")
+    if r.returncode != 0:
+        raise RuntimeError(f"git worktree add failed: {r.stderr.decode().strip()}")
+    return toplevel(str(dest))
+
+
+@dataclass
+class DiffStats:
+    files: int
+    added: int
+    deleted: int
+
+
+def diff_stats(root: Path, base: str) -> DiffStats | None:
+    """The change in the worktree since `base`: commits, uncommitted edits and new untracked files."""
+    if not base:
+        return None
+    r = _git(root, "diff", "--numstat", base)
+    if r.returncode != 0:
+        return None
+    files, added, deleted = 0, 0, 0
+    for line in r.stdout.decode(errors="replace").splitlines():
+        a, d, _ = (line.split("\t", 2) + ["", ""])[:3]
+        files += 1
+        added += int(a) if a.isdigit() else 0
+        deleted += int(d) if d.isdigit() else 0
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout.decode().split("\0")
+    for rel in filter(None, untracked):
+        try:
+            data = (root / rel).read_bytes()
+        except OSError:
+            continue
+        files += 1
+        if b"\0" not in data[:8000]:
+            added += data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
+    return DiffStats(files, added, deleted)
+
+
+def commit_all(root: Path, message: str) -> str | None:
+    """Commit everything in the worktree. Returns the short sha, or None if there was nothing to commit."""
+    _git(root, "add", "-A")
+    if _git(root, "diff", "--cached", "--quiet").returncode == 0:
+        return None
+    r = _git(root, "commit", "-q", "-m", message)
+    if r.returncode != 0:
+        raise RuntimeError(f"git commit failed: {r.stderr.decode().strip() or r.stdout.decode().strip()}")
+    return _git(root, "rev-parse", "--short", "HEAD").stdout.decode().strip()
+
+
+def is_clean(root: Path) -> bool:
+    return not _git(root, "status", "--porcelain").stdout.strip()
+
+
+def remove_task_worktree(root: Path) -> bool:
+    """Remove a bridge-created worktree under .crunch/ once it is clean (its branch stays). False if kept."""
+    if root.parent.name != ".crunch" or not is_clean(root):
+        return False
+    main = root.parent.parent
+    return _git(main, "worktree", "remove", str(root)).returncode == 0

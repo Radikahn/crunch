@@ -101,6 +101,8 @@ FINISH = _fn(
 )
 
 PLAN_PHASE_TOOLS = READ_TOOLS + [SUBMIT_PLAN]
+# Tests-first planning: the model writes the planner's test cases as real tests before submitting its plan.
+TESTS_PHASE_TOOLS = READ_TOOLS + WRITE_TOOLS + [SUBMIT_PLAN]
 CODE_PHASE_TOOLS = READ_TOOLS + WRITE_TOOLS + [FINISH]
 
 
@@ -196,8 +198,18 @@ class ToolExecutor:
         return f"[exit {r.exit_code}]\n{r.output}"
 
     async def t_write_file(self, path: str, content: str) -> str:
+        if content and not content.endswith("\n") and await self._ends_with_newline(path):
+            content += "\n"  # models often drop the final newline; reviewers then spend a turn on it
         await self.sb.write_file(self.cid, path, content.encode())
-        return f"wrote {path} ({content.count(chr(10)) + 1} lines)"
+        return f"wrote {path} ({content.count(chr(10)) + (0 if content.endswith(chr(10)) else 1)} lines)"
+
+    async def _ends_with_newline(self, path: str) -> bool:
+        """Whether a file written to `path` should end with a newline: yes for new files, else as it was."""
+        try:
+            old = await self.sb.read_file(self.cid, path)
+        except Exception:  # noqa: BLE001 - a new file
+            return True
+        return not old or old.endswith(b"\n")
 
     async def t_edit_file(self, path: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
         text = (await self.sb.read_file(self.cid, path)).decode("utf-8", errors="replace")
@@ -206,7 +218,10 @@ class ToolExecutor:
             return f"error: old_string not found in {path}. Re-read the file and copy the text exactly."
         if count > 1 and not replace_all:
             return f"error: old_string matches {count} times in {path}. Add more context or set replace_all."
+        had_newline = text.endswith("\n")
         text = text.replace(old_string, new_string) if replace_all else text.replace(old_string, new_string, 1)
+        if had_newline and text and not text.endswith("\n"):
+            text += "\n"  # an edit at the end of the file shouldn't drop its final newline
         await self.sb.write_file(self.cid, path, text.encode())
         return f"edited {path} ({count if replace_all else 1} replacement)"
 
