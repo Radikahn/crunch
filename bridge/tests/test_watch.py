@@ -175,4 +175,47 @@ async def test_tui_empty_state():
     app = WatchApp(client, {"user": "bob", "admin": False}, poll_seconds=60)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause(0.2)
-        assert "No active threads" in str(app.query_one("#empty").render())
+        assert "No active threads" in str(app.query_one(".empty").render())
+
+
+def _thread(sid: str, label: str, job: dict | None) -> dict:
+    return {"session_id": sid, "owner": "bob", "label": label, "state": "coding", "usage": USAGE,
+            "jobs": [job] if job else [], "created": 0, "last_used": 0, "idle_seconds": 0,
+            "active_job_id": job and job["job_id"]}
+
+
+async def test_tui_survives_the_last_thread_closing():
+    from crunch_bridge.watch.app import WatchApp
+
+    threads = [_thread("s1", "/wt/shop", JOB)]
+    client, _ = fake_gateway(threads=threads)
+    app = WatchApp(client, {"user": "bob", "admin": False}, poll_seconds=60)
+    async with app.run_test(size=(160, 48)) as pilot:
+        await pilot.pause(0.3)
+        threads.clear()
+        for _ in range(3):  # every poll after the close used to remount a duplicate #empty and crash
+            app.refresh_threads()
+            await pilot.pause(0.1)
+        assert app.thread is None and app.job_id is None
+        assert len(app.query(".empty")) == 1
+        assert "No active threads" in str(app.query_one(".empty").render())
+        await pilot.press("d", "j", "e")  # actions on the vanished thread are harmless
+        await pilot.pause(0.1)
+        assert app.is_running
+
+
+async def test_tui_moves_on_when_the_selected_thread_closes():
+    from crunch_bridge.watch.app import WatchApp
+
+    other = {**JOB, "job_id": "j2", "session_id": "s2", "label": "/wt/other"}
+    threads = [_thread("s1", "/wt/shop", JOB), _thread("s2", "/wt/other", other)]
+    client, _ = fake_gateway(threads=threads)
+    app = WatchApp(client, {"user": "bob", "admin": False}, select="s1", poll_seconds=60)
+    async with app.run_test(size=(160, 48)) as pilot:
+        await pilot.pause(0.3)
+        assert app.thread["session_id"] == "s1"
+        del threads[0]
+        app.refresh_threads()
+        await pilot.pause(0.3)
+        assert app.thread["session_id"] == "s2" and app.job_id == "j2"
+        assert app.state_of()["entries"] == len(ENTRIES)

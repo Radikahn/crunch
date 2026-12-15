@@ -75,7 +75,7 @@ class WatchApp(App):
     #spark { height: 3; }
     #spark > .sparkline--max-color { color: #e0558f; }
     #spark > .sparkline--min-color { color: #6b2a45; }
-    #empty { color: $text-muted; padding: 2 2; }
+    .empty { color: $text-muted; padding: 2 2; }
     """
     BINDINGS = [
         Binding("q", "quit", "Quit"),
@@ -150,7 +150,19 @@ class WatchApp(App):
         except (GatewayError, Exception) as e:  # noqa: BLE001 - keep the TUI alive
             self.notify(f"Couldn't load threads: {e}", severity="error")
             return
+        self._drop_closed_thread()
         self._render_threads()
+
+    def _drop_closed_thread(self) -> None:
+        """The selected thread is gone from the gateway (closed or reaped): say so and let the list pick another."""
+        if not self.thread or any(t["session_id"] == self.thread["session_id"] for t in self.threads):
+            return
+        self.notify(f"Thread {_basename(self.thread.get('label', ''))} was closed.")
+        self.workers.cancel_group(self, "stream")
+        self.thread, self.job_id, self.job, self.picked_job = None, None, None, False
+        self.entries, self.results, self.call_widgets = [], {}, {}
+        self.query_one("#metrics", Static).update(metrics_table(None))
+        self.query_one("#spark", Sparkline).data = []
 
     def _visible_threads(self) -> list[dict]:
         f = self.filter.lower()
@@ -217,8 +229,13 @@ class WatchApp(App):
 
     def _empty(self, message: str) -> None:
         tl = self.query_one("#timeline", VerticalScroll)
+        shown = tl.query_children(".empty")
+        if len(tl.children) == 1 and shown:  # already showing a placeholder; remounting would flicker every poll
+            shown.first(Static).update(message)
+            return
+        # No id on the placeholder: the removal below is deferred, so an id would clash with the outgoing one.
         tl.remove_children()
-        tl.mount(Static(message, id="empty"))
+        tl.mount(Static(message, classes="empty"))
 
     def _open_job(self, job_id: str) -> None:
         self.job_id = job_id
@@ -231,17 +248,21 @@ class WatchApp(App):
 
     @work(exclusive=True, group="stream")
     async def follow_job(self, job_id: str) -> None:
-        async for event, data in self.client.stream(job_id):
-            if job_id != self.job_id:
-                return
-            if event == "entry":
-                self.add_entry(data)
-            elif event == "job":
-                self.job = data
-                self.query_one("#metrics", Static).update(metrics_table(data))
-            elif event == "end":
-                self.notify("This thread's sandbox was closed.")
-                return
+        try:
+            async for event, data in self.client.stream(job_id):
+                if job_id != self.job_id:
+                    return
+                if event == "entry":
+                    self.add_entry(data)
+                elif event == "job":
+                    self.job = data
+                    self.query_one("#metrics", Static).update(metrics_table(data))
+                elif event == "end":  # the gateway dropped the job, i.e. its thread was closed or reaped
+                    self.refresh_threads()  # update the list now instead of at the next poll
+                    return
+        except Exception as e:  # noqa: BLE001 - a bad event must not take the whole TUI down
+            if job_id == self.job_id:
+                self.notify(f"Live stream stopped: {e}", severity="error")
 
     def add_entry(self, e: dict) -> None:
         self.entries.append(e)
