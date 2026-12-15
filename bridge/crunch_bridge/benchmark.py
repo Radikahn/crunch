@@ -161,8 +161,8 @@ def _boundary_tools(content, delegating: bool) -> bool:
 
 def analyze(files: list[Path], delegating: bool, prices: "Prices") -> dict[str, Any]:
     """Claude's cost in one run, split at the planning boundary, with crunch arms' post-planning parts."""
-    turns: dict[str, tuple[str, dict]] = {}   # file:message id -> (timestamp, usage)
-    boundary: str | None = None
+    turns: dict[str, tuple[str, dict]] = {}   # file:message id -> (timestamp of its first line, usage)
+    boundary_turns: set[str] = set()
     jobs: list[str] = []
     for path in files:
         main = path.parent.name != "subagents"
@@ -181,13 +181,17 @@ def analyze(files: list[Path], delegating: bool, prices: "Prices") -> dict[str, 
                     if isinstance(msg.get("usage"), dict):
                         turns[key] = (turns.get(key, (ts, {}))[0] or ts, msg["usage"])
                     if main and not e.get("isSidechain") and _boundary_tools(msg.get("content"), delegating):
-                        boundary = ts if boundary is None or (ts and ts < boundary) else boundary
+                        boundary_turns.add(key)
                 elif e.get("type") == "user" and isinstance(msg.get("content"), list):
                     for block in msg["content"]:
                         if isinstance(block, dict) and block.get("type") == "tool_result":
                             m = JOB_LINE.search(json.dumps(block.get("content")))
                             if m and m.group(1) not in jobs:
                                 jobs.append(m.group(1))
+    # A turn is written as several lines (text first, the tool call last) with different timestamps: the boundary
+    # is where the first boundary turn starts, so that turn itself is post-planning.
+    starts = [turns[k][0] for k in boundary_turns if k in turns and turns[k][0]]
+    boundary = min(starts) if starts else None
     planning, post = ClaudeUsage(), ClaudeUsage()
     main_post = 0
     for key, (ts, usage) in turns.items():

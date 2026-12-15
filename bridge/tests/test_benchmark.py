@@ -107,19 +107,21 @@ def test_analyze_splits_at_the_hand_off_and_finds_parts(tmp_path):
                                                           "content": [{"type": "text", "text": text}]}]}}
 
     write(tmp_path / "p" / "S.jsonl", [
-        turn("a", "2026-01-01T00:00:01Z", 40000),                                        # planning: $1
-        turn("b", "2026-01-01T00:00:02Z", 4000, call("Agent", "x", {"prompt": "spec"})),  # hand-off
+        turn("a", "2026-01-01T00:00:01.000Z", 40000),                                        # planning: $1
+        # The hand-off, written as Claude Code does: its text first, the tool call a moment later (same turn).
+        turn("b", "2026-01-01T00:00:02.000Z", 4000, [{"type": "text", "text": "Handing over."}]),
+        turn("b", "2026-01-01T00:00:02.500Z", 4000, call("Agent", "x", {"prompt": "spec"})),
         res("x", "job J1: accepted"),
-        turn("c", "2026-01-01T00:00:09Z", 4000),                                         # reads the report
+        turn("c", "2026-01-01T00:00:09.000Z", 4000),                                         # reads the report
     ])
     write(tmp_path / "p" / "S" / "subagents" / "d.jsonl", [
-        turn("d1", "2026-01-01T00:00:03Z", 4000, call("mcp__crunch__crunch_delegate", "t1", {}), True),
+        turn("d1", "2026-01-01T00:00:03.000Z", 4000, call("mcp__crunch__crunch_delegate", "t1", {}), True),
         res("t1", "job J1: planning"),
-        turn("d2", "2026-01-01T00:00:04Z", 4000, call("mcp__crunch__crunch_wait", "t2", {"job_id": "J1"}), True),
+        turn("d2", "2026-01-01T00:00:04.000Z", 4000, call("mcp__crunch__crunch_wait", "t2", {"job_id": "J1"}), True),
         res("t2", "job J1: done"),
-        turn("d3", "2026-01-01T00:00:05Z", 4000, call("Read", "t3", {"file_path": "x"}), True),
+        turn("d3", "2026-01-01T00:00:05.000Z", 4000, call("Read", "t3", {"file_path": "x"}), True),
         res("t3", "..."),
-        turn("d4", "2026-01-01T00:00:06Z", 4000, call("mcp__crunch__crunch_finish", "t4", {"job_id": "J1"}), True),
+        turn("d4", "2026-01-01T00:00:06.000Z", 4000, call("mcp__crunch__crunch_finish", "t4", {"job_id": "J1"}), True),
         res("t4", "job J1: recorded as accepted"),
     ])
     files = session_files("S", tmp_path)
