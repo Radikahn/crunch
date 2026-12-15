@@ -51,7 +51,7 @@ docker compose --profile build build sandbox
 docker compose up -d            # first boot downloads the model (~31 GB); watch with `docker compose logs -f vllm`
 ```
 
-Later updates: push to `main`, then run `CRUNCH_HOST=you@gpu-box ./server/scripts/deploy.sh` from your laptop. It pulls `main` on the server and rebuilds the gateway, plus the dashboard if `dashboard/.env` exists. You can add users without a restart, because the gateway re-reads `keys.yaml`.
+Later updates: push to `main`, then run `CRUNCH_HOST=you@gpu-box ./server/scripts/deploy.sh` from your laptop. It copies `main` to the server with rsync (the server keeps plain files, no git checkout) and rebuilds the sandbox, gateway and update server, plus the dashboard if `dashboard/.env` exists. Its `.env` files and `keys.yaml` are left alone. If the server is only reachable through another machine, add `CRUNCH_JUMP=you@that-machine`. You can add users without a restart, because the gateway re-reads `keys.yaml`.
 
 Verify with two users' keys:
 ```bash
