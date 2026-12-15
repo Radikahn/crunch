@@ -277,7 +277,8 @@ export function Badge({ tone = 'neutral', children, dot }: { tone?: Tone; childr
   )
 }
 
-const STATE: Record<ThreadState, { tone: Tone; label: string }> = {
+// 'closed' is display-only: the dashboard shows it once a thread's sandbox is gone.
+const STATE: Record<ThreadState | 'closed', { tone: Tone; label: string }> = {
   planning: { tone: 'info', label: 'Planning' },
   awaiting_approval: { tone: 'warning', label: 'Awaiting approval' },
   coding: { tone: 'accent', label: 'Coding' },
@@ -285,12 +286,13 @@ const STATE: Record<ThreadState, { tone: Tone; label: string }> = {
   failed: { tone: 'critical', label: 'Failed' },
   cancelled: { tone: 'neutral', label: 'Cancelled' },
   idle: { tone: 'neutral', label: 'Idle' },
+  closed: { tone: 'neutral', label: 'Closed' },
 }
 
-export const stateLabel = (s: string) => STATE[s as ThreadState]?.label ?? s
+export const stateLabel = (s: string) => STATE[s as keyof typeof STATE]?.label ?? s
 
 export function StateBadge({ state }: { state: string }) {
-  const s = STATE[state as ThreadState] ?? { tone: 'neutral' as Tone, label: state }
+  const s = STATE[state as keyof typeof STATE] ?? { tone: 'neutral' as Tone, label: state }
   return (
     <Badge tone={s.tone} dot={state === 'coding' || state === 'planning'}>
       {s.label}

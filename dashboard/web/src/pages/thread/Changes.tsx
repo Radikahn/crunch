@@ -43,8 +43,9 @@ function HunkRows({ header, lines }: { header: string; lines: FileDiff['hunks'][
   )
 }
 
-export function Changes({ sessionId }: { sessionId: string }) {
-  const diff = useDiff(sessionId)
+export function Changes({ sessionId, closed = false }: { sessionId: string; closed?: boolean }) {
+  // Once the thread is closed its sandbox is gone: show the last diff we fetched, if any.
+  const diff = useDiff(sessionId, !closed)
   const files = useMemo(() => parseUnifiedDiff(diff.data ?? ''), [diff.data])
   const [selected, setSelected] = useState<string | null>(null)
   const [viewing, setViewing] = useState<string | null>(null)
@@ -55,8 +56,14 @@ export function Changes({ sessionId }: { sessionId: string }) {
     if (selected && !files.some((f) => displayPath(f) === selected)) setSelected(null)
   }, [files, selected])
 
+  if (closed && diff.data === undefined)
+    return (
+      <EmptyState icon={<GitCompare size={22} />} title="Changes are no longer available">
+        The thread closed before its changes were loaded here.
+      </EmptyState>
+    )
   if (diff.isPending) return <Skeleton className="m-4 h-64" />
-  if (diff.error) return <div className="p-4"><ErrorBanner error={diff.error} /></div>
+  if (diff.error && diff.data === undefined) return <div className="p-4"><ErrorBanner error={diff.error} /></div>
   if (!files.length)
     return (
       <EmptyState icon={<GitCompare size={22} />} title="No changes yet">
@@ -103,7 +110,8 @@ export function Changes({ sessionId }: { sessionId: string }) {
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <span className="min-w-0 truncate font-mono text-[13px] font-semibold">{displayPath(current)}</span>
             <Badge tone={STATUS_TONE[current.status]}>{current.status[0].toUpperCase() + current.status.slice(1)}</Badge>
-            {current.status !== 'deleted' && (
+            {closed && <span className="ml-auto text-xs text-subdued">Last diff before the thread closed</span>}
+            {current.status !== 'deleted' && !closed && (
               <Button size="sm" className="ml-auto" onClick={() => setViewing(displayPath(current))}>
                 <Eye size={14} /> View file
               </Button>
