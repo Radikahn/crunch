@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# crunch-install <tool> [version]   e.g. crunch-install node 22 ; crunch-install python 3.12
+# crunch-install --project          install everything the project's version files ask for
+set -euo pipefail
+cd /workspace
+if [ "${1:-}" = "--project" ]; then
+  mise install
+  exit 0
+fi
+tool="${1:?usage: crunch-install <tool> [version] | --project}"
+version="${2:-latest}"
+mise use --global "${tool}@${version}"
+mise reshim
+"$tool" --version 2>/dev/null || mise which "$tool" || true

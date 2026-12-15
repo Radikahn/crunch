@@ -1,0 +1,6 @@
+# Copy to server/keys.yaml (or use scripts/add-user.sh). One key per user.
+# User names are used in container/volume names: lowercase letters, digits, dashes.
+users:
+  alice: "crk-replace-me"
+# Admins can read every user's threads and usage (crunch watch --all, the dashboard). Views are logged.
+# admins: [alice]

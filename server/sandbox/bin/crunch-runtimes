@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Report which runtimes the project in /workspace asks for and which are installed.
+set -uo pipefail
+cd "${1:-/workspace}" 2>/dev/null || cd /workspace
+
+echo "== requested by project =="
+[ -f .tool-versions ] && sed 's/^/.tool-versions: /' .tool-versions
+[ -f mise.toml ] && echo "mise.toml present (run: mise install)"
+[ -f .nvmrc ] && echo ".nvmrc: node $(cat .nvmrc)"
+[ -f .node-version ] && echo ".node-version: node $(cat .node-version)"
+[ -f .python-version ] && echo ".python-version: python $(cat .python-version)"
+if [ -f package.json ]; then
+  echo "package.json engines: $(jq -c '.engines // {}' package.json 2>/dev/null)"
+  echo "package.json packageManager: $(jq -r '.packageManager // "-"' package.json 2>/dev/null)"
+fi
+[ -f pyproject.toml ] && grep -E '^\s*requires-python' pyproject.toml | sed 's/^\s*/pyproject.toml: /'
+for f in pnpm-lock.yaml yarn.lock package-lock.json bun.lockb bun.lock uv.lock poetry.lock requirements.txt Pipfile.lock go.mod Cargo.toml; do
+  [ -e "$f" ] && echo "lockfile/manifest: $f"
+done
+
+echo
+echo "== installed (mise) =="
+mise ls 2>/dev/null || echo "(none)"
+echo
+echo "== on PATH =="
+for b in node npm pnpm yarn bun python python3 uv pip go cargo rustc java ruby; do
+  p=$(command -v "$b" 2>/dev/null) && echo "$b: $p ($("$b" --version 2>&1 | head -n1))"
+done
+exit 0

@@ -1,0 +1,30 @@
+# Runs the dashboard on the same host as the crunch gateway (server/docker-compose.yml).
+#   production: docker compose up -d --build
+#   local demo: CRUNCH_URL=http://demo-gateway:8080 docker compose --profile demo up --build
+name: crunch-dashboard
+
+services:
+  dashboard:
+    build: .
+    restart: unless-stopped
+    environment:
+      CRUNCH_URL: ${CRUNCH_URL:-http://host.docker.internal:8080}
+      DASHBOARD_COOKIE_SECURE: ${DASHBOARD_COOKIE_SECURE:-false}
+      DASHBOARD_SESSION_TTL_SECONDS: ${DASHBOARD_SESSION_TTL_SECONDS:-43200}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${DASHBOARD_PORT:-8090}:8090"
+
+  # The real gateway code with a scripted model, in-memory sandboxes and seeded history. No GPU, no Docker socket.
+  demo-gateway:
+    profiles: ["demo"]
+    build: ../server/gateway
+    command: ["uvicorn", "crunch_gateway.demo:app", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      CRUNCH_PROMPTS_DIR: /etc/crunch/prompts
+    volumes:
+      - ../prompts:/etc/crunch/prompts:ro
+    # Localhost only, so `crunch watch` can be tried against the demo too.
+    ports:
+      - "127.0.0.1:${DEMO_GATEWAY_PORT:-8180}:8080"

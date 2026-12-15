@@ -1,0 +1,18 @@
+[
+  {
+    "id": "cursor-pagination",
+    "repo": "~/code/shop-api",
+    "base": "a1b2c3d",
+    "setup": "uv sync",
+    "prompt": "Add cursor-based pagination to GET /orders (query params `cursor` and `limit`, default 50, max 200). Return `next_cursor` in the response. Keep offset pagination working for one release and mark it deprecated in the OpenAPI schema.",
+    "check": "uv run pytest -q tests/test_orders_pagination.py"
+  },
+  {
+    "id": "csv-export",
+    "repo": "~/code/admin-console",
+    "base": "d4e5f6a",
+    "setup": "npm ci",
+    "prompt": "Add a CSV export button to the Customers table that exports the currently filtered rows, with the same column order as the table.",
+    "check": "npm test -- customers-export"
+  }
+]

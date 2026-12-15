@@ -1,0 +1,13 @@
+name: crunch-updater
+
+services:
+  updater:
+    build:
+      context: ..
+      dockerfile: updater/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${UPDATER_PORT:-8090}:8090"
+    environment:
+      CRUNCH_PUBLIC_URL: ${PUBLIC_URL:-}
+    # No volumes needed since we're serving pre-built assets

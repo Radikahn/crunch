@@ -1,0 +1,99 @@
+name: crunch
+
+services:
+  vllm:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai:qwen4}
+    restart: unless-stopped
+    ipc: host
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      VLLM_USE_RUST_FRONTEND: "1"
+      # First boot JIT-compiles FlashInfer kernels and can pass the default 600 s.
+      VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    command:
+      - --model=${MODEL:-Qwen/Qwen4-35B-A3B-FP8}
+      - --served-model-name=local-coder
+      - --trust-remote-code
+      - --max-model-len=${MAX_MODEL_LEN:-262144}
+      - --max-num-seqs=${MAX_NUM_SEQS:-16}
+      - --gpu-memory-utilization=${GPU_MEMORY_UTILIZATION:-0.95}
+      - --kv-cache-dtype=${KV_CACHE_DTYPE:-nvfp4}
+      - --attention-config.indexer_kv_dtype=fp8
+      - --disable-flashinfer-autotune
+      - --speculative-config=${SPECULATIVE_CONFIG:-{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}}
+      - --enable-prefix-caching
+      # Report prompt_tokens_details.cached_tokens so savings can price cache hits at the cache-read rate.
+      - --enable-prompt-tokens-details
+      - --enable-auto-tool-choice
+      - --tool-call-parser=${TOOL_CALL_PARSER:-qwen4}
+      - --reasoning-parser=${REASONING_PARSER:-qwen4}
+    # Only bound to localhost on the host, for debugging over SSH. Users go through the gateway.
+    ports:
+      - "127.0.0.1:${VLLM_DEBUG_PORT:-8101}:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:-0}"]
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 900s  # first boot downloads weights
+
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    depends_on:
+      vllm:
+        condition: service_healthy
+    environment:
+      VLLM_URL: http://vllm:8000
+      CRUNCH_KEYS_FILE: /etc/crunch/keys.yaml
+      CRUNCH_PROMPTS_DIR: /etc/crunch/prompts
+      CRUNCH_CACHE_SALT_SECRET: ${CACHE_SALT_SECRET:?set CACHE_SALT_SECRET in .env}
+      CRUNCH_SANDBOX_IMAGE: crunch-sandbox:latest
+      CRUNCH_SANDBOX_NETWORK: crunch-sandbox
+      CRUNCH_SANDBOX_MEMORY: ${SANDBOX_MEMORY:-8g}
+      CRUNCH_SANDBOX_CPUS: ${SANDBOX_CPUS:-4}
+      CRUNCH_SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-7200}
+      # Shared GPU queue: total in flight = vLLM's max-num-seqs; users are served round-robin.
+      CRUNCH_MAX_LLM_CONCURRENCY: ${MAX_NUM_SEQS:-16}
+      CRUNCH_MAX_LLM_CONCURRENCY_PER_USER: ${MAX_LLM_CONCURRENCY_PER_USER:-4}
+      CRUNCH_TEMPERATURE: ${TEMPERATURE:-1.0}
+      CRUNCH_TOP_P: ${TOP_P:-0.95}
+      CRUNCH_TOP_K: ${TOP_K:-20}
+      CRUNCH_REASONING_EFFORT: ${REASONING_EFFORT:-high}
+      CRUNCH_MAX_OUTPUT_TOKENS: ${MAX_OUTPUT_TOKENS:-65536}
+      CRUNCH_CONTEXT_SOFT_LIMIT: ${CONTEXT_SOFT_LIMIT:-192000}
+      CRUNCH_MAX_ACTIVE_JOBS_PER_USER: ${MAX_ACTIVE_JOBS_PER_USER:-3}
+      CRUNCH_METRICS_DB: /var/lib/crunch/metrics.db
+      CRUNCH_PRICE_IN_PER_MTOK: ${PRICE_IN_PER_MTOK:-5}
+      CRUNCH_PRICE_OUT_PER_MTOK: ${PRICE_OUT_PER_MTOK:-25}
+      CRUNCH_PRICE_CACHE_READ_PER_MTOK: ${PRICE_CACHE_READ_PER_MTOK:-0.5}
+      CRUNCH_PRICE_CACHE_WRITE_PER_MTOK: ${PRICE_CACHE_WRITE_PER_MTOK:-6.25}
+      CRUNCH_COUNTERFACTUAL_FACTOR: ${COUNTERFACTUAL_FACTOR:-1.0}
+      CRUNCH_INFRA_MONTHLY_USD: ${INFRA_MONTHLY_USD:-0}
+    volumes:
+      - ./keys.yaml:/etc/crunch/keys.yaml:ro
+      - ../prompts:/etc/crunch/prompts:ro
+      # The gateway creates one sandbox container per user session.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - crunch-metrics:/var/lib/crunch
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+
+  # Build-only: `docker compose build sandbox`. The gateway starts these containers itself.
+  sandbox:
+    build: ./sandbox
+    image: crunch-sandbox:latest
+    profiles: ["build"]
+
+volumes:
+  hf-cache:
+  crunch-metrics:

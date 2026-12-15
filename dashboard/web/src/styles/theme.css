@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Polaris-like tokens with a pink accent: light pink in light mode, dark pink in dark mode. */
+:root {
+  color-scheme: light;
+  --bg: #f1f1f1;
+  --surface: #ffffff;
+  --surface-hover: #f7f7f7;
+  --surface-subdued: #f7f7f7;
+  --surface-pressed: #f0f0f0;
+  --nav-bg: #ebebeb;
+  --nav-active: #ffffff;
+  --border: #e3e3e3;
+  --border-strong: #cccccc;
+  --text: #303030;
+  --text-subdued: #616161;
+  --text-disabled: #b5b5b5;
+  --accent: #f6b6cf;
+  --accent-hover: #f29fc0;
+  --accent-text: #5c1733;
+  --accent-subtle: #fdeef4;
+  --accent-strong: #c2306b;
+  --topbar: #1a1a1a;
+  --topbar-text: #e3e3e3;
+  --topbar-field: #303030;
+  --success-bg: #cdfee1;
+  --success-text: #0c5132;
+  --warning-bg: #fff1e3;
+  --warning-text: #5e4200;
+  --critical-bg: #fee9e8;
+  --critical-text: #8e0b21;
+  --info-bg: #eaf4ff;
+  --info-text: #00527c;
+  --diff-add-bg: #e6f7ec;
+  --diff-add-gutter: #c8eed4;
+  --diff-del-bg: #fdecec;
+  --diff-del-gutter: #f8d0d0;
+  --code-bg: #f7f7f7;
+  --chart-1: #c2306b;
+  --chart-2: #4f5fd6;
+  --chart-grid: #ebebeb;
+  --shadow-card: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 1px 0 0 rgba(0, 0, 0, 0.05);
+  --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px -4px rgba(0, 0, 0, 0.16);
+  --shadow-button: inset 0 -1px 0 rgba(0, 0, 0, 0.15);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1a1a1a;
+  --surface: #262626;
+  --surface-hover: #2f2f2f;
+  --surface-subdued: #212121;
+  --surface-pressed: #333333;
+  --nav-bg: #1f1f1f;
+  --nav-active: #303030;
+  --border: #363636;
+  --border-strong: #4a4a4a;
+  --text: #e3e3e3;
+  --text-subdued: #a8a8a8;
+  --text-disabled: #5c5c5c;
+  --accent: #9b1e56;
+  --accent-hover: #b02564;
+  --accent-text: #ffffff;
+  --accent-subtle: #3a1426;
+  --accent-strong: #f06ba3;
+  --topbar: #0f0f0f;
+  --topbar-text: #e3e3e3;
+  --topbar-field: #262626;
+  --success-bg: #0c3a24;
+  --success-text: #7ee2b0;
+  --warning-bg: #3d2c00;
+  --warning-text: #ffd57a;
+  --critical-bg: #4a0f17;
+  --critical-text: #ff9a9a;
+  --info-bg: #0b2e45;
+  --info-text: #8fd0ff;
+  --diff-add-bg: #12301f;
+  --diff-add-gutter: #17402a;
+  --diff-del-bg: #3a1517;
+  --diff-del-gutter: #4d1b1e;
+  --code-bg: #1f1f1f;
+  --chart-1: #e0558f;
+  --chart-2: #7480f0;
+  --chart-grid: #333333;
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 0 0 rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 24px -4px rgba(0, 0, 0, 0.6);
+  --shadow-button: inset 0 -1px 0 rgba(0, 0, 0, 0.3);
+}
+
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-subdued: var(--surface-subdued);
+  --color-surface-pressed: var(--surface-pressed);
+  --color-nav: var(--nav-bg);
+  --color-nav-active: var(--nav-active);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-subdued: var(--text-subdued);
+  --color-disabled: var(--text-disabled);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-text: var(--accent-text);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-strong: var(--accent-strong);
+  --color-topbar: var(--topbar);
+  --color-topbar-text: var(--topbar-text);
+  --color-topbar-field: var(--topbar-field);
+  --color-success-bg: var(--success-bg);
+  --color-success-text: var(--success-text);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-text: var(--warning-text);
+  --color-critical-bg: var(--critical-bg);
+  --color-critical-text: var(--critical-text);
+  --color-info-bg: var(--info-bg);
+  --color-info-text: var(--info-text);
+  --color-diff-add: var(--diff-add-bg);
+  --color-diff-add-gutter: var(--diff-add-gutter);
+  --color-diff-del: var(--diff-del-bg);
+  --color-diff-del-gutter: var(--diff-del-gutter);
+  --color-code: var(--code-bg);
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
+  --shadow-button: var(--shadow-button);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+  border-radius: 8px;
+}
+
+/* Fields show focus with their own accent border. */
+input:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
+::selection {
+  background: var(--accent-subtle);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes crunch-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+.pulse-dot {
+  animation: crunch-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot { animation: none; }
+  * { transition: none !important; }
+}
