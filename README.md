@@ -42,7 +42,7 @@ Requires Docker with the NVIDIA Container Toolkit (already installed).
 
 ```bash
 # on the server (its SSH key needs read access to the repo)
-git clone git@ssh.bitbucket.org:corsairhybris/crunch.git ~/crunch
+git clone git@github.com:Radikahn/crunch.git ~/crunch
 cd ~/crunch/server
 cp .env.example .env            # set CACHE_SALT_SECRET; GPU_ID picks the card
 ./scripts/add-user.sh alice     # prints alice's key; repeat per engineer
