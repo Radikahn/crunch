@@ -12,6 +12,14 @@ from crunch_dashboard.config import Settings
 KEYS = {"crk-alice": ("alice", True), "crk-bob": ("bob", False)}
 
 
+class DroppedStream(httpx.AsyncByteStream):
+    """Sends one event, then the connection dies (gateway restarted or crashed)."""
+
+    async def __aiter__(self):
+        yield b"event: entry\ndata: {\"seq\": 0}\n\n"
+        raise httpx.ReadError("connection reset")
+
+
 class FakeGateway:
     def __init__(self):
         self.requests: list[httpx.Request] = []
@@ -34,6 +42,8 @@ class FakeGateway:
             return httpx.Response(200, text="--- a/x\n+++ b/x\n", headers={"content-type": "text/plain"})
         if p.startswith("/v1/admin") and not admin:
             return httpx.Response(403, json={"detail": "admin only"})
+        if p == "/v1/jobs/dropped/stream":
+            return httpx.Response(200, stream=DroppedStream(), headers={"content-type": "text/event-stream"})
         if p.endswith("/stream"):
             body = b"event: entry\ndata: {\"seq\": 0}\n\n: ping\n\n"
             return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
@@ -135,6 +145,15 @@ def test_sse_passthrough(env):
         assert r.headers["content-type"].startswith("text/event-stream")
         body = b"".join(r.iter_raw())
     assert b"event: entry" in body and json.loads(body.split(b"data: ")[1].split(b"\n")[0]) == {"seq": 0}
+
+
+def test_sse_ends_cleanly_when_gateway_drops(env):
+    client, _ = env
+    login(client)
+    with client.stream("GET", "/api/jobs/dropped/stream?since=0") as r:
+        assert r.status_code == 200
+        body = b"".join(r.iter_raw())
+    assert b"event: entry" in body
 
 
 def test_spa_fallback_and_static(env):

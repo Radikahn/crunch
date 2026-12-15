@@ -168,9 +168,21 @@ async def stream(job_id: str, request: Request, s: Session = Depends(session)):
         if upstream.status_code == 401:
             _expire(request)
         raise HTTPException(upstream.status_code, upstream.text[:500] or "stream failed")
-    return StreamingResponse(upstream.aiter_bytes(), media_type="text/event-stream",
+    return StreamingResponse(_relay(upstream), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
                              background=BackgroundTask(upstream.aclose))
+
+
+async def _relay(upstream: httpx.Response):
+    """Pass the gateway's SSE through. If the gateway drops it mid-stream (restart, crash), end the response
+    cleanly instead of erroring out; the browser reconnects with `since` and resumes where it left off."""
+    try:
+        async for chunk in upstream.aiter_bytes():
+            yield chunk
+    except httpx.HTTPError:
+        pass
+    finally:
+        await upstream.aclose()
 
 
 @app.get("/api/usage")

@@ -2,8 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { MessageSquareDashed } from 'lucide-react'
-import { ApiError } from '../../api/client'
-import { useMe, useThread } from '../../api/queries'
+import { isGone, useMe, useThread } from '../../api/queries'
 import { useJobStream } from '../../api/useJobStream'
 import { Badge, Banner, Card, EmptyState, ErrorBanner, Page, SegmentedControl, Skeleton, StateBadge, Tabs, stateLabel } from '../../components/ui'
 import { basename } from '../../lib/format'
@@ -21,9 +20,11 @@ export function ThreadPage() {
   const qc = useQueryClient()
   const { data: me } = useMe()
   const thread = useThread(sessionId)
+  // Closed or reaped while we were watching: keep the last snapshot on screen, but stop talking to it.
+  const gone = isGone(thread.error)
   const jobs = thread.data?.jobs ?? []
   const jobId = search.job && jobs.some((j) => j.job_id === search.job) ? search.job : jobs[jobs.length - 1]?.job_id
-  const stream = useJobStream(jobId)
+  const stream = useJobStream(jobId, !gone)
   const job = stream.job?.job_id === jobId ? stream.job : (jobs.find((j) => j.job_id === jobId) ?? null)
   const tab = search.tab ?? 'timeline'
   const set = (patch: Partial<ThreadSearch>) =>
@@ -36,16 +37,21 @@ export function ThreadPage() {
     qc.invalidateQueries({ queryKey: ['diff', sessionId] })
   }, [stream.job?.state, stream.job?.next_seq, qc, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The stream says the job is gone: check the thread now rather than on the next poll.
+  useEffect(() => {
+    if (stream.ended) qc.invalidateQueries({ queryKey: ['thread', sessionId] })
+  }, [stream.ended, qc, sessionId])
+
   if (thread.isPending)
     return (
       <Page title={<Skeleton className="h-7 w-64" />} back={{ to: '/threads', label: 'Back to threads' }}>
         <Skeleton className="h-[480px]" />
       </Page>
     )
-  if (thread.error)
+  if (!thread.data)
     return (
       <Page title="Thread" back={{ to: '/threads', label: 'Back to threads' }}>
-        {thread.error instanceof ApiError && thread.error.status === 404 ? (
+        {gone ? (
           <Banner tone="warning" title="This thread is gone">
             Its sandbox was closed or reaped after going idle, or it belongs to someone else.
           </Banner>
@@ -56,8 +62,15 @@ export function ThreadPage() {
     )
 
   const t = thread.data
-  const state = job?.state ?? t.state
+  const state = gone ? 'closed' : (job?.state ?? t.state)
   const active = ACTIVE.has(state)
+  const notice = gone ? (
+    <Banner tone="warning" title="This thread has closed">
+      Its sandbox was closed or reaped after going idle. What it showed last is kept below; it no longer updates.
+    </Banner>
+  ) : (
+    thread.error ? <ErrorBanner error={thread.error} /> : null
+  )
   return (
     <Page
       title={basename(t.label)}
@@ -81,11 +94,16 @@ export function ThreadPage() {
         )
       }
     >
+      {notice && <div className="mb-4">{notice}</div>}
       {!job ? (
         <Card>
-          <EmptyState icon={<MessageSquareDashed size={22} />} title="No jobs in this thread yet">
-            The sandbox is open. A job appears here as soon as Claude delegates work to it.
-          </EmptyState>
+          {gone ? (
+            <EmptyState icon={<MessageSquareDashed size={22} />} title="No jobs ran in this thread" />
+          ) : (
+            <EmptyState icon={<MessageSquareDashed size={22} />} title="No jobs in this thread yet">
+              The sandbox is open. A job appears here as soon as Claude delegates work to it.
+            </EmptyState>
+          )}
         </Card>
       ) : (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -101,7 +119,7 @@ export function ThreadPage() {
               ]}
             />
             {tab === 'timeline' && <Timeline entries={stream.entries} live={stream.live} active={active} />}
-            {tab === 'changes' && <Changes sessionId={sessionId} />}
+            {tab === 'changes' && <Changes sessionId={sessionId} closed={gone} />}
             {tab === 'plan' && (
               <div className="space-y-5 p-4">
                 {job.error && <Banner tone="critical" title="The job failed">{job.error}</Banner>}

@@ -1,5 +1,5 @@
-import { queryOptions, useQuery } from '@tanstack/react-query'
-import { api, apiText } from './client'
+import { queryOptions, useQuery, type Query } from '@tanstack/react-query'
+import { ApiError, AuthError, api, apiText } from './client'
 import type { FileView, Me, Overview, Thread, UsageReport } from './types'
 
 export const meQuery = queryOptions({
@@ -8,6 +8,16 @@ export const meQuery = queryOptions({
   staleTime: 60_000,
   retry: false,
 })
+
+/** A 404 on a thread means it was closed or reaped: final, so don't retry or keep polling. */
+export const isGone = (err: unknown) => err instanceof ApiError && err.status === 404
+
+const retryUnlessGone = (count: number, err: unknown) => !(err instanceof AuthError) && !isGone(err) && count < 2
+
+const pollUntilGone =
+  (ms: number) =>
+  (query: Query<any, any, any, any>) => // eslint-disable-line @typescript-eslint/no-explicit-any
+    isGone(query.state.error) ? false : ms
 
 export const useMe = () => useQuery(meQuery)
 
@@ -22,14 +32,16 @@ export const useThread = (sid: string) =>
   useQuery({
     queryKey: ['thread', sid],
     queryFn: () => api<Thread>(`/api/threads/${encodeURIComponent(sid)}`),
-    refetchInterval: 5_000,
+    refetchInterval: pollUntilGone(5_000),
+    retry: retryUnlessGone,
   })
 
 export const useDiff = (sid: string, enabled = true) =>
   useQuery({
     queryKey: ['diff', sid],
     queryFn: () => apiText(`/api/threads/${encodeURIComponent(sid)}/diff`),
-    refetchInterval: 10_000,
+    refetchInterval: pollUntilGone(10_000),
+    retry: retryUnlessGone,
     enabled,
   })
 
