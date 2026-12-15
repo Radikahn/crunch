@@ -291,6 +291,8 @@ class Ledger:
                   legacy estimate (local tokens at Claude prices * counterfactual factor) while uncalibrated.
         overhead  Claude tokens on mechanics and rework; the whole orchestrator cost if the bridge didn't split it.
         process   Claude tokens on review and on writing the spec; reported, not subtracted.
+        pre_v2    the bridge sent no split of Claude's tokens (clients before crunch v2). Such jobs are left out
+                  of net savings and reported apart: their whole Claude cost would count as overhead.
         """
         rows = self._rows(
             "SELECT j.job_id, j.user, j.created, j.state, j.outcome, j.revisions, j.lines_added, j.lines_deleted, "
@@ -332,7 +334,7 @@ class Ledger:
                 "process_usd": round(process, 4), "unsplit_usd": round(unsplit, 4),
                 "mechanics_usd": round(jp["mechanics"]["cost_usd"], 4) if jp and "mechanics" in jp else 0.0,
                 "rework_usd": round(jp["rework"]["cost_usd"], 4) if jp and "rework" in jp else 0.0,
-                "net_usd": round(avoided - overhead, 4),
+                "net_usd": round(avoided - overhead, 4), "pre_v2": not jp,
             }
         return out
 
@@ -366,7 +368,9 @@ class Ledger:
         jwhere, jargs = "j.created >= ?", (start_ts,)
         if user is not None:
             jwhere, jargs = jwhere + " AND j.user = ?", jargs + (user,)
-        money = self._job_money(jwhere, jargs, prices)
+        all_money = self._job_money(jwhere, jargs, prices)
+        money = {k: v for k, v in all_money.items() if not v["pre_v2"]}  # net savings: jobs with a cost split
+        legacy = [v for v in all_money.values() if v["pre_v2"]]
 
         def sums(items) -> dict[str, float]:
             keys = ("avoided_usd", "overhead_usd", "process_usd", "mechanics_usd", "rework_usd", "unsplit_usd")
@@ -406,7 +410,7 @@ class Ledger:
             self._rows(f"SELECT user, {_TOOL_AGG} FROM tool_calls WHERE {where} GROUP BY user", args))
         job_counts = dict(self._rows(
             f"SELECT user, COUNT(DISTINCT job_id) FROM llm_calls WHERE {where} GROUP BY user", args))
-        for m in money.values():
+        for m in all_money.values():
             per_user.setdefault(m["user"], list(zero))
 
         def user_row(u: str, r: list) -> dict[str, Any]:
@@ -429,7 +433,7 @@ class Ledger:
 
         def job_row(j: tuple) -> dict[str, Any]:
             job_id, u, sid, label, created, finished, state = j
-            m = {k: v for k, v in money[job_id].items() if k not in ("user", "day", "state")}
+            m = {k: v for k, v in all_money[job_id].items() if k not in ("user", "day", "state")}
             return {"job_id": job_id, "user": u, "session_id": sid, "label": label, "created": created,
                     "finished": finished, "state": state, **as_usage(per_job.get(job_id, zero)), **m}
 
@@ -443,11 +447,11 @@ class Ledger:
             f"COUNT(*) FROM orchestrator_usage o JOIN jobs j ON j.job_id = o.job_id WHERE {jwhere}", jargs)[0], prices)
         m = sums(money.values())
         infra = round(infra_window * share, 4)
-        settled = [v for v in money.values() if v["state"] in ("done", "failed", "cancelled")]
+        settled = [v for v in all_money.values() if v["state"] in ("done", "failed", "cancelled")]
         outcomes = {o: 0 for o in (*OUTCOMES, "unknown")}
         for v in settled:
             outcomes[v["outcome"] or "unknown"] += 1
-        accepted = [v for v in money.values() if v["outcome"] == "accepted"]
+        accepted = [v for v in all_money.values() if v["outcome"] == "accepted"]
         net = {
             "method": "calibrated" if prices.calibrated else "legacy",
             "avoided_base_usd": prices.avoided_base_usd,
@@ -466,8 +470,10 @@ class Ledger:
             "outcomes": outcomes,
             "revisions": int(sum(v["revisions"] or 0 for v in settled)),
             "check_rounds": int(sum(v["check_rounds"] or 0 for v in settled)),
-            "auto_approved": sum(1 for v in money.values() if v["auto_approved"]),
+            "auto_approved": sum(1 for v in all_money.values() if v["auto_approved"]),
             "jobs_settled": len(settled),
+            "pre_v2": {**(lm := sums(legacy)), "jobs": len(legacy),
+                       "net_usd": round(lm["avoided_usd"] - lm["overhead_usd"], 4)},
         }
         return {"days": days, "totals": total_usage, "net": net, "by_day": by_day, "by_user": by_user,
                 "recent_jobs": recent_jobs}

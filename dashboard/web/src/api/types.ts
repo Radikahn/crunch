@@ -197,6 +197,8 @@ export interface NetReport extends NetMoney {
   check_rounds: number
   auto_approved: number
   jobs_settled: number
+  /** Jobs from bridges before crunch v2 (no split of Claude's tokens): reported apart, not in net savings. */
+  pre_v2?: { jobs: number; avoided_usd: number; overhead_usd: number; net_usd: number }
 }
 
 export interface UsageReport {

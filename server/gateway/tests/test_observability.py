@@ -275,16 +275,18 @@ def test_legacy_net_savings_subtract_waste_infra_and_unsplit_orchestrator(tmp_pa
     n = r["net"]
     assert n["method"] == "legacy"
     assert n["gross_usd"] == 15.0 and n["wasted_usd"] == 10.0  # redone + failed-without-outcome
-    assert n["avoided_usd"] == 2.5 and n["orchestrator_usd"] == 1.0 and n["infra_usd"] == 10.0
-    # A bridge that doesn't split Claude's tokens into parts: all of it counts as overhead.
-    assert n["overhead_usd"] == 1.0 and n["unsplit_usd"] == 1.0 and n["process_usd"] == 0
-    assert n["net_usd"] == -8.5
+    # A bridge that doesn't split Claude's tokens into parts (before crunch v2): the jobs are reported apart,
+    # with all of Claude's cost as overhead, and left out of net savings. Only infra is charged here.
+    assert n["avoided_usd"] == 0 and n["overhead_usd"] == 0 and n["infra_usd"] == 10.0 and n["net_usd"] == -10.0
+    old = n["pre_v2"]
+    assert old["jobs"] == 3 and old["avoided_usd"] == 2.5 and old["orchestrator_usd"] == 1.0
+    assert old["overhead_usd"] == 1.0 and old["unsplit_usd"] == 1.0 and old["net_usd"] == 1.5
     assert n["outcomes"] == {"accepted": 0, "redone": 1, "abandoned": 0, "unknown": 2} and n["revisions"] == 1
     assert n["orchestrator"]["turns"] == 5 and n["orchestrator"]["jobs"] == 1
     jobs = {j["job_id"]: j for j in r["recent_jobs"]}
     assert jobs["ok"]["avoided_usd"] == 2.5 and jobs["ok"]["net_usd"] == 1.5 and jobs["ok"]["revisions"] == 1
     assert jobs["redo"]["avoided_usd"] == 0 and jobs["dead"]["orchestrator"] is None
-    assert r["by_day"][-1]["net_usd"] == -8.5
+    assert r["by_day"][-1]["net_usd"] == -10.0 and jobs["ok"]["pre_v2"]
     # One user's report carries their share of infra, by model time.
     assert ledger.report(1, "b", p, now=now)["net"]["infra_usd"] == pytest.approx(10 / 3, abs=1e-3)
     with pytest.raises(ValueError):

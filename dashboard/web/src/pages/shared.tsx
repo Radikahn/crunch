@@ -62,12 +62,11 @@ export function SavingsBreakdown({ net }: { net: NetReport }) {
           value={net.avoided_usd}
         />
       ) : (
-        <>
-          <Line label="Local tokens at Claude prices" detail="Not calibrated yet: run crunch benchmark and set CRUNCH_AVOIDED_*" value={net.gross_usd} />
-          <Line label="Failed, cancelled, redone or abandoned jobs" detail="Their tokens bought nothing" value={net.wasted_usd} sign="−" />
-          <Line label="Counterfactual factor" detail="Legacy estimate" value={net.counterfactual_factor} sign="×" />
-          <Line label="Claude work avoided (estimate)" value={net.avoided_usd} />
-        </>
+        <Line
+          label="Claude work avoided (estimate)"
+          detail={`Local tokens of kept jobs at Claude prices × ${net.counterfactual_factor}. Not calibrated yet: run crunch benchmark and set CRUNCH_AVOIDED_*`}
+          value={net.avoided_usd}
+        />
       )}
       <Line
         label="Claude overhead"
@@ -82,6 +81,11 @@ export function SavingsBreakdown({ net }: { net: NetReport }) {
         sign="−"
       />
       <Line label="Net savings" value={net.net_usd} total />
+      {net.pre_v2?.jobs ? (
+        <div className="mt-2 text-xs text-subdued">
+          Not included: {net.pre_v2.jobs} jobs from clients before crunch v2, which don't split Claude's cost (avoided {usd(net.pre_v2.avoided_usd)}, all Claude cost {usd(net.pre_v2.overhead_usd)}). Run crunch upgrade to count new jobs.
+        </div>
+      ) : null}
       <div className="mt-2 text-xs text-subdued">
         Claude's spec and review, part of the process (not subtracted): {usd(net.process_usd)}. All Claude tokens on jobs: {usd(o.cost_usd)} over {compactNumber(o.turns)} turns on {o.jobs} of {settled} jobs
       </div>
